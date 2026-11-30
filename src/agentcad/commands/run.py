@@ -1,5 +1,6 @@
 import ast
 import hashlib
+from importlib import import_module
 import json
 import os
 import re
@@ -82,6 +83,8 @@ def _run_contract_payload(payload: dict) -> dict:
     for key in ("runtime", "runtime_source"):
         if f"run_{key}" in contract:
             payload.setdefault(key, contract[f"run_{key}"])
+    if payload.get("status") == "success" and "run_cold_start" in contract:
+        payload.setdefault("cold_start", contract["run_cold_start"])
     label = contract.get("run_label")
     payload.setdefault("label", label)
     script_output = contract.get("run_script_output")
@@ -1644,6 +1647,10 @@ def _run_impl(
 
     maybe_route_through_daemon(argv, no_daemon=no_daemon)
 
+    # Validation can import the engine referenced by the script. Sample the
+    # process that will execute the script before that import can happen.
+    cold_start = runtime_name not in sys.modules
+
     from agentcad.change_retention import begin_run_change
     begin_run_change()
 
@@ -1683,14 +1690,19 @@ def _run_impl(
                 "message": str(e),
             })
             sys.exit(1)
+    from agentcad.native_io import capture_stdout
+
+    if runtime_name not in sys.modules:
+        with capture_stdout() as runtime_stdout:
+            import_module(runtime_name)
+        if runtime_stdout.text:
+            click.echo(runtime_stdout.text, err=True, nl=False)
+    ctx.meta["run_cold_start"] = cold_start
     _finish_phase("validation", _t, "validation_ms")
 
-    # Spawn the daemon NOW — after the runner module is imported (so OCP is
-    # in memory) but BEFORE the script executes. The script may use boolean
-    # operations (cut/fuse/intersect) which initialize OCP's TBB thread
-    # pool; fork-after-TBB-init creates a child with TBB state but no
-    # actual worker threads, and the daemon would deadlock on its first
-    # parallel-OCP request.
+    # Fork with the selected engine loaded, before the script can initialize
+    # OCP's TBB worker pool. Forking after a boolean operation can leave the
+    # daemon with TBB state but no worker threads.
     maybe_spawn_daemon_for_next_run(no_daemon=no_daemon)
 
     # Execute via the runner — returns a runtime-agnostic ExecutionResult.
@@ -1699,8 +1711,6 @@ def _run_impl(
     # stdout carries exactly one JSON document. Capture everything the script
     # writes to stdout (print, raw fd 1, child processes, C extensions) and
     # return it as script_output instead of letting it corrupt the JSON.
-    from agentcad.native_io import capture_stdout
-
     with capture_stdout() as script_stdout:
         result = runner.execute(raw_source, parsed_params)
     if script_stdout.text:
