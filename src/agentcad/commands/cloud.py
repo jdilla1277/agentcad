@@ -11,7 +11,7 @@ def _emit(operation, **kwargs):
     result = cloud_call(operation, **kwargs)
     click.echo(json.dumps(result))
     if result.get("status") in {"error", "failed"}:
-        raise click.exceptions.Exit(1)
+        raise SystemExit(1)
 
 
 project_arg = click.argument("project")
@@ -147,9 +147,10 @@ def export(project, version, formats, idempotency_key):
 @click.argument("job")
 @click.option("--wait", is_flag=True, help="Poll this job for up to 30 seconds.")
 @click.option("--wait-seconds", type=click.IntRange(0, 60), default=None, help="Explicit polling window, at most 60 seconds.")
-def job(project, job, wait, wait_seconds):
+@click.option("--experimental-changes", is_flag=True, help="WIP: opt in for this staged-job read.")
+def job(project, job, wait, wait_seconds, experimental_changes):
     """Read job status and its completed result or measurement. Never resubmit."""
-    _emit("job", project=project, job=job, wait_seconds=wait_seconds if wait_seconds is not None else 30 if wait else 0)
+    _emit("job", project=project, job=job, wait_seconds=wait_seconds if wait_seconds is not None else 30 if wait else 0, experimental_changes=experimental_changes)
 
 
 @cloud.command("download")
@@ -204,3 +205,45 @@ def docs(page, output_format):
         click.echo(content, nl=not content.endswith("\n"))
     else:
         click.echo(json.dumps(result))
+
+
+@cloud.group()
+def changes():
+    """WIP: stage and inspect candidates without replacing accepted geometry."""
+
+
+@changes.command("run")
+@project_arg
+@click.argument("script")
+@click.option("--label", required=True)
+@click.option("--idempotency-key", required=True, help="Save this key before submitting; reuse it for identical retries.")
+@click.option("--requirements", "requirements_file", type=click.Path(dir_okay=False), help="Declared-check JSON file; omission inherits the selected policy.")
+@click.option("--experimental-changes", is_flag=True)
+@cwd_option
+def stage(project, script, label, idempotency_key, requirements_file, experimental_changes, cwd):
+    """Submit a staged edit. Even passing candidates remain unaccepted."""
+    _emit("stage", project=project, script=script, label=label, idempotency_key=idempotency_key,
+          requirements_file=requirements_file, experimental_changes=experimental_changes, cwd=cwd)
+
+
+@changes.command("show")
+@project_arg
+@click.argument("revision")
+@click.option("--experimental-changes", is_flag=True)
+def show_change(project, revision, experimental_changes):
+    """Read retained checks/source/geometry, including failed or interrupted attempts."""
+    _emit("change", project=project, revision=revision, experimental_changes=experimental_changes)
+
+
+@changes.command("download")
+@project_arg
+@click.argument("revision")
+@click.argument("destination")
+@click.option("--kind", type=click.Choice(["step", "source"]), default="step", show_default=True)
+@click.option("--experimental-changes", is_flag=True)
+@click.option("--overwrite", is_flag=True)
+@cwd_option
+def download_change(project, revision, destination, kind, experimental_changes, overwrite, cwd):
+    """Download exact diagnostic STEP or source; never fall back to accepted geometry."""
+    _emit("change_download", project=project, revision=revision, destination=destination, kind=kind,
+          experimental_changes=experimental_changes, overwrite=overwrite, cwd=cwd)
