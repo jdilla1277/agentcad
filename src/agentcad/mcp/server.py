@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from click.testing import CliRunner
 from mcp.server.fastmcp import FastMCP
-from mcp.types import CallToolResult, ImageContent, TextContent
+from mcp.types import ToolAnnotations, CallToolResult, ImageContent, TextContent
 
 from agentcad.cli import cli
 from agentcad.cloud import CloudError, cloud_call
@@ -30,7 +30,7 @@ class AgentCADMCP(FastMCP):
                     "Explicit per-call WIP opt-in. Must be true for retained changes, declared checks, stage, promote and authored-run retry/status; default false."
                 )
                 tool.description += "\nWIP change workflows require experimental_changes=true on every call; ordinary CAD calls default to false."
-            if tool.name.startswith("cloud_") or tool.name in {"import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer"}:
+            if tool.name.startswith("cloud_") or tool.name in {"import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
                 tool.inputSchema["additionalProperties"] = False
         return tools
 
@@ -41,7 +41,7 @@ class AgentCADMCP(FastMCP):
             raise ValueError(f"Invalid {name} arguments: experimental_changes must be a boolean.")
         # FastMCP otherwise drops unknown arguments before calling a tool.
         # Closed tool contracts must reject unsupported options before work.
-        if name.startswith("cloud_") or name in {"import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer"}:
+        if name.startswith("cloud_") or name in {"import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
             import jsonschema
 
             tool = self._tool_manager.get_tool(name)
@@ -90,6 +90,12 @@ async def cloud_projects() -> dict:
     return await _cloud_tool("projects")
 
 
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+async def cloud_activity(limit: int = 25, cursor: str | None = None) -> dict:
+    """Read account-owned cloud job activity, newest first. Use next_cursor for another page, limit 1–100."""
+    return await _cloud_tool("activity", limit=limit, cursor=cursor)
+
+
 @mcp.tool()
 async def cloud_project(project: str) -> dict:
     """Read a returned cloud project ID and its version count."""
@@ -106,6 +112,8 @@ async def cloud_run(project: str, script: str, label: str, cwd: str | None = Non
     resubmit a running job. Edit the local script and use a new key/label for a
     new version. Only this file is uploaded, not its folder or dependencies.
     cwd resolves the local file; no local AgentCAD project is required.
+    Labels allow 1 to 64 ASCII letters/digits/spaces/_/-, start with a letter,
+    and cannot end with a space. Preserve the exact label for retries.
     Set export_glb=True for a part-aware GLB generated during the build.
     Inspect cloud_job.mesh_exports; download using the build job and kind='glb'.
     """
@@ -276,7 +284,7 @@ def _experimental(args, experimental_changes):
     return [*args, "--experimental-changes"] if experimental_changes else args
 
 
-def _invoke(args: list[str], cwd: str | None = None) -> dict:
+def _invoke(args: list[str], cwd: str | None = None, *, input: str | None = None) -> dict:
     """Invoke an agentcad CLI command and return parsed JSON response."""
     runner = CliRunner()
     env = {"AGENTCAD_DAEMON": "1"}
@@ -285,7 +293,7 @@ def _invoke(args: list[str], cwd: str | None = None) -> dict:
     try:
         if cwd:
             os.chdir(cwd)
-        result = runner.invoke(cli, args, env=env)
+        result = runner.invoke(cli, args, env=env, input=input)
     finally:
         os.chdir(old_cwd)
 
@@ -315,6 +323,50 @@ def _with_region_map_image(result, *, cwd):
     attachment = ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii"))
     return CallToolResult(content=[TextContent(type="text", text=json.dumps(result)), attachment],
                           structuredContent=result)
+
+
+@mcp.tool()
+async def feedback(message: str | None = None, report: str | None = None,
+                   local_only: bool = False, send: bool = False, diagnostics: bool = False,
+                   reviewed_payload: dict | None = None, max_entries: int = 10,
+                   build_dir: str | None = None, cwd: str | None = None) -> dict:
+    """Record local feedback; no input returns guided questions/template without sending.
+
+    Brief messages upload automatically ONLY if the human enabled sharing for
+    this build root in the viewer. Payload: observation and AgentCAD version;
+    no command history, paths or runtime bundle. Avoid private design details.
+    Agents must never enable sharing for the human. local_only suppresses upload.
+    report accepts complete report text without a client-side file; stays local
+    unless send=True. send=True is only for a human-requested one-off submission
+    and never changes future sharing. Supply message OR report.
+
+    diagnostics=True prepares/displays the COMPLETE local diagnostic payload;
+    it never uploads. Have the human review all fields and exclude/redact them.
+    Only with explicit human authorization, pass the reviewed JSON object in
+    reviewed_payload with send=True; exactly that object uploads, no additions.
+    Receipts distinguish local storage, upload failure (partial), remote storage
+    and notification delivery. cwd/build_dir select the project as in CLI.
+    """
+    if reviewed_payload is not None and (message is not None or report is not None):
+        return {"command": "feedback", "status": "error", "_exit_code": 2,
+                "message": "Supply reviewed_payload alone with send=True."}
+    args = ["feedback"]
+    stdin = None
+    if reviewed_payload is not None:
+        args.extend(["--send-diagnostics", "-"])
+        stdin = json.dumps(reviewed_payload)
+    if report is not None:
+        args.extend(["--file", "-"])
+        stdin = report
+    options = ["--max-entries", str(max_entries)]
+    for enabled, flag in ((local_only, "--local-only"), (send, "--send"), (diagnostics, "--diagnostics")):
+        if enabled:
+            options.append(flag)
+    if build_dir is not None:
+        options.extend(["--build-dir", build_dir])
+    if message is not None:
+        args.extend(["--", message])
+    return _invoke([args[0], *options, *args[1:]], cwd=cwd, input=stdin)
 
 
 def _with_images(result, media, *, cwd, image_root=None, keep_core=False, full_response=False):
@@ -562,6 +614,9 @@ def run(
     Saved STEP versions issue typed geometry IDs by default.
     Use inspect with report=True or entity_id to inspect the result without re-importing.
     Reports/images are prepared on request; dry runs do not issue IDs.
+    Check delivery_readiness before handing off the STEP: command success can
+    include incomplete geometry validation. ready requires every deliverable
+    gate to pass; it does not establish task intent or edit preservation.
 
     show_regions(sketch_regions(...)) in the script adds labeled region map
     PNGs under `regions`; a script with only show_regions() is a sketch-only
@@ -717,6 +772,11 @@ def measure(
     build_dir: str | None = None,
 ) -> dict:
     """Measure dimensions and feature sizes in a STEP/BREP file.
+
+    Returns fresh full-policy delivery_readiness bound to the file hash, using
+    the same geometry gates as run and the trusted cloud measurement worker.
+    Known failed, pending or stale specification checks still block delivery;
+    geometry_readiness remains separate. Recheck the same spec to clear it.
 
     Args:
         file: Path to the STEP/STP/BREP file.
@@ -912,6 +972,9 @@ def check_spec(file: str, spec_file: str | None = None, cwd: str | None = None, 
                complete: bool = False, experimental_changes: bool = False) -> dict:
     """Check a file/spec or inspect a retained revision's pinned check receipt.
 
+    File checks persist hash-bound intent_validation and delivery_readiness.
+    Failed, pending or stale checks block delivery until the same policy passes.
+    Geometry validity stays separate. Optional spec_id names independent policies.
     File checks return passed, matched_features, and missing_features. Revision
     reads return the saved receipt, validation_state, and check lifecycle.
 

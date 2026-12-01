@@ -36,6 +36,10 @@ for the baseline, caveats, and next evaluations.
 
 ## Quick start
 
+For separate local CLI, local MCP, remote CLI, remote MCP, and API instructions,
+see [Choose an AgentCAD setup](docs/setup/README.md). Cloud guides describe the
+production API, self-service keys, and mode-specific capabilities.
+
 Install agentcad, then paste this into Claude Code, Cursor, or any coding agent:
 
 ```
@@ -220,8 +224,14 @@ identity. Viewer state lives in `~/.cache/agentcad/viewer` (override with
 the saved port and private URLs. If the port is occupied, AgentCAD reports the
 problem without silently changing the URL. Use `agentcad viewer status` and
 `agentcad viewer stop` for diagnostics; `agentcad viewer open` restarts it.
-An incompatible service protocol requires stopping the service with the
-installation that started it before reopening with the new installation.
+For incompatible viewer protocols, the new installation can authenticate and
+stop the old service with `agentcad viewer stop`, then start its replacement with
+`agentcad viewer open`. The saved port and project bookmarks are preserved.
+If a reused viewer has a different feedback recipient from the current
+`AGENTCAD_FEEDBACK_URL`, opening reports the mismatch and requests the same
+stop/open sequence. Run both commands with the intended environment and the same
+`--build-dir`, if configured. Review the recipient and sharing choice after the
+restart; approval for the previous recipient does not enable the new one.
 
 ## No boilerplate
 
@@ -297,21 +307,32 @@ Run responses identify the selection in `runtime_source` (`command`, `project`,
 or `detection`, which includes the default fallback). Run
 `agentcad docs runtimes` for the complete dispatch contract.
 
+Before delivering a run's STEP, check `delivery_readiness.ready` in its response
+or saved `meta.json`. A successful kernel-profile run saves an intermediate
+artifact with `ready: false` and names the unchecked gates in `blocking_reasons`.
+Saved readiness includes the STEP's SHA-256; changed bytes require new validation.
+Readiness covers deliverable geometry checks; verify task requirements and edit
+preservation separately.
+
 ## MCP integration
 
 For native tool integration with Claude Code, Cursor, or Windsurf:
 
 ```bash
-pip install agentcad[mcp]
+pip install 'agentcad[mcp]'
 ```
 
 Extras combine: `pip install "agentcad[mcp,cadquery]"` installs both.
 
-Add to `.mcp.json`:
+For Claude Code, add to `.mcp.json` and use the absolute path to your virtual
+environment's Python:
 
 ```json
-{"agentcad": {"command": "python", "args": ["-m", "agentcad.mcp"]}}
+{"mcpServers": {"agentcad": {"command": "/absolute/path/to/.venv/bin/python", "args": ["-m", "agentcad.mcp"]}}}
 ```
+
+Other hosts use their own configuration format. See the
+[local MCP guide](docs/setup/local-mcp.md) for a Codex example and connection checks.
 
 For local STEP/STP/BREP files, call `import_cad` with `file`, `cwd`, and
 `initialize=True` to start a project. Imports prepare typed geometry IDs,
@@ -395,7 +416,7 @@ job, and download tools support that workflow. Set `AGENTCAD_API_URL`,
 Keep credentials in a password manager, outside project files and agent prompts.
 
 For the local cloud CLI, install
-`pip install 'agentcad[cloud]==0.8.0'` (also included in `agentcad[mcp]`),
+`pip install 'agentcad[cloud]==0.8.2'` (also included in `agentcad[mcp]`),
 as shown in the guide above:
 
 ```bash
@@ -446,7 +467,17 @@ agentcad feedback --template --output feedback.md
 agentcad feedback --file feedback.md
 ```
 
-Creating a template sends nothing. Reports include recent session context;
-review what you send, or add `--local-only` to keep it local. Partial reports,
-positive feedback, and ideas are welcome. See `agentcad docs feedback` for
-file/stdin input and upload receipts.
+After upgrading, stop the old viewer with `agentcad viewer stop`, then reopen it
+to load the new sharing controls. Feedback stays local by default. The human can enable or revoke automatic
+sharing in the live viewer's **Feedback sharing** panel for that build root.
+Automatic uploads contain only brief observation text and the AgentCAD version;
+agents should omit private design details. Files and longer reports stay local.
+`--local-only` suppresses automatic sharing; `--send` shares a particular note or
+report once when requested by the human, without changing future sharing.
+
+Diagnostics require a separate review: `agentcad feedback "what happened" --diagnostics` shows the complete local payload. Review all fields, exclude or
+redact unwanted information, then explicitly authorize the edited JSON upload
+using `--send-diagnostics reviewed.json --send`, or use the viewer's diagnostic
+panel. No diagnostics are automatically attached to observations. Local MCP's
+`feedback` tool follows the same policy and accepts report text directly.
+See `agentcad docs feedback` for scope, file/stdin input and upload receipts.
