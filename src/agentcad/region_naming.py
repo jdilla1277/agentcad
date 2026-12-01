@@ -385,7 +385,9 @@ class CurveContext(NamingContext):
             raise SketchRegionError(
                 f"{call} matches no region. The curves no longer cross the way "
                 f"this description assumes{self._nearest_hint(records, terms)}. "
-                "Inspect the new map and pick again."
+                "Inspect the new map and pick again. To save a map after this failure, "
+                "run a separate sketch-only script with show_regions(regions); "
+                "omit the failing selection and show_object()."
             )
         if every:
             return make_region_list([r["face"] for r in hits], self.plane, naming=self)

@@ -119,12 +119,17 @@ def _run_contract_payload(payload: dict) -> dict:
     ):
         script = contract.get("run_script")
         if script:
-            recovery = (
-                f"agentcad run {shlex.quote(script)} --label "
-                f"{shlex.quote(str(label)) if label is not None else 'LABEL'}"
-            )
-            if contract.get("change_stage"):
-                recovery += " --stage"
+            if ctx is not None and "script" in ctx.params:
+                recovery = _run_retry_command(
+                    ctx, script=script, label=str(label) if label is not None else "LABEL",
+                )
+            else:
+                recovery = (
+                    f"agentcad run {shlex.quote(script)} --label "
+                    f"{shlex.quote(str(label)) if label is not None else 'LABEL'}"
+                )
+                if contract.get("change_stage"):
+                    recovery += " --stage"
             existing_message = payload.get("message")
             inherited = (payload.get("validation") or {}).get("inherited_from_input")
             if isinstance(inherited, dict) and inherited.get("path"):
@@ -210,6 +215,7 @@ def _run_retry_command(ctx, *, script=None, omit=(), **overrides):
         ("--validation-profile", values.get("validation_profile")
          if values.get("validation_profile") != "deliverable" else None),
         ("--no-daemon", values.get("no_daemon", False)),
+        ("--experimental-changes", values.get("experimental_changes", False)),
     ]
     layout = get_project()
     if layout.configured:
@@ -1425,8 +1431,12 @@ def _region_inspect_action(map_path, region_id=None):
 
 def _sketch_next_actions(script, regions_meta):
     inspect = [entry["inspect"] for entry in regions_meta.values() if entry.get("inspect")]
+    command = _run_retry_command(
+        click.get_current_context(), script=script, label="LABEL",
+        omit=("--dry-run", "--idempotency-key", "--checks", "--defer-checks", "--stage"),
+    )
     return inspect[:1] + [
-        f"agentcad run {shlex.quote(script)} --label LABEL — after adding "
+        f"{command} — after adding "
         "show_object(extrude([<selector>, <selector>], amount=H)) with the "
         "selector of each region you picked (items[].selector, e.g. "
         "regions.where(...) or regions.at((x, y))). regions[i] also works, "

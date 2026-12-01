@@ -374,3 +374,19 @@ def test_map_labels_are_placed_at_the_reported_interior_points(runner, project, 
             x, y, w, h = placement["box"]
             tx, ty = placement["target"]
             assert abs(x + w / 2 - tx) <= 1 and abs(y + h / 2 - ty) <= 1
+
+
+def test_followup_preserves_headless_execution_controls(runner, project):
+    import shlex
+
+    _, data = _run(runner, project, SKETCH, 'map', '--no-preview', '--no-diff')
+    followup = next(action for action in data['next_actions'] if action.startswith('agentcad run '))
+    args = shlex.split(followup.split(' — ', 1)[0])
+    assert '--no-view' in args and '--no-daemon' in args
+    args[args.index('--label') + 1] = 'solid'
+    (project / 's.py').write_text(SKETCH + 'show_object(extrude(regions[0], amount=5))\n')
+    result = runner.invoke(cli, args[1:])
+    assert result.exit_code == 0, result.output
+    solid = json.loads(result.stdout)
+    assert solid['outputs']['step']
+    assert solid.get('project_viewer') is None

@@ -2534,10 +2534,11 @@ SECTIONS = {
         "    docs lookup. Existing version directories keep working — meta.json\n"
         "    records the runtime used.\n"
         "\n"
-        "  See `agentcad docs preamble`, `quickstart`, `examples`, `patterns`,\n"
-        "  `helpers` for runtime-specific guidance — those topics auto-route to\n"
-        "  the project's runtime, or pass `--runtime cadquery` /\n"
-        "  `--runtime build123d` to override in either direction.\n"
+        "  See `agentcad docs preamble`, `quickstart`, `patterns`, and `helpers`\n"
+        "  for runtime-specific guidance. These topics auto-route to the\n"
+        "  project's runtime; --runtime cadquery / --runtime build123d overrides.\n"
+        "  `agentcad docs examples` is build123d-only. For CadQuery worked\n"
+        "  scripts, use `agentcad docs quickstart` or `agentcad docs patterns`.\n"
     ),
     "build123d": (
         "build123d runtime — overview pointer:\n"

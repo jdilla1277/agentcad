@@ -108,20 +108,26 @@ Turn the request into a concrete geometry contract before building.
   {"features":[{"name":"bolt_holes","type":"cylinder","diameter_mm":6,"count":4}]}
   ```
 - For retained dimension and preservation checks that gate normal acceptance,
-  use `--checks requirements.json`. Read `agentcad docs check-spec` for its
+  use `--experimental-changes --checks requirements.json`. Read `agentcad docs check-spec` for its
   declaration schema and inherited repair requirements.
 - To inspect an experiment before replacing the accepted model, use
-  add `--stage` to run or import, inspect `change.revision_id` with `agentcad view`,
-  then accept that saved revision with `agentcad promote REVISION --idempotency-key KEY`.
+  `--experimental-changes --stage` on run or import, inspect `change.revision_id` with `agentcad view --experimental-changes`,
+  then accept that saved revision with `agentcad promote REVISION --experimental-changes --idempotency-key KEY`.
   Save the key before sending; reuse it for status or
   retries. Read `agentcad docs promote` for staged results and recovery.
 - Declare structural intent when known, for example with
   `show_object(part, options={"expect_solids": 1})`. Use named parts and
   `floating: true` when separated bodies are intentional.
-- For a real run, save `--idempotency-key KEY` before sending so a lost response
-  can be recovered without executing CAD again. Repeat identical source/options,
-  or use `agentcad run --idempotency-key KEY --status` without the working script.
-  Use a new key for a repair or intended new build. See `agentcad docs run-retries`.
+- Ordinary local Python runs: after a lost response, inspect `agentcad context`
+  and saved versions before running the script again. WIP keyed runs require
+  `--experimental-changes --idempotency-key KEY` on each run. Save the key before
+  sending; repeat identical source/options, or read it with
+  `agentcad run --experimental-changes --idempotency-key KEY --status`.
+  A repair needs a new key. MCP uses `experimental_changes=True` for this WIP
+  workflow. See `agentcad docs run-retries`.
+- A dry run can validate an in-memory candidate, but writes no STEP. Deliver
+  only a real returned artifact path with the required checks, never a dry-run
+  success or its validation verdict alone.
 
 Specification is complete when the result could be judged without relying on
 the same reasoning that constructs it. When a requirement cannot be checked

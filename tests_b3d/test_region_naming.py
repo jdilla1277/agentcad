@@ -313,3 +313,36 @@ def test_point_selectors_and_interior_records_keep_the_selected_region(naming):
             assert eval(record["selector"], {"regions": regions}).is_same(face)
             assert regions.at(record["interior"]).is_same(face)
             assert regions.at(record["interior_global"]).is_same(face)
+
+
+def test_vanished_region_explains_how_to_save_a_recovery_map(runner, project):
+    sketch = 'HALF_SEPARATION = 8.0\n' + SKETCH.replace('Pos(-8, 0)', 'Pos(-HALF_SEPARATION, 0)').replace('Pos(8, 0)', 'Pos(HALF_SEPARATION, 0)')
+    selection = 'regions.where(inside=["rect", "c1", "c2"], above="split")'
+    (project / 'broken.py').write_text(sketch + f'selected = {selection}\nshow_object(extrude(selected, amount=5))\n')
+    previous_maps = set(project.glob('v*/regions/plate.json'))
+    failed = runner.invoke(cli, ['run', 'broken.py', '--label', 'broken', '--params', 'HALF_SEPARATION=11', '--no-view', '--no-daemon'])
+    assert failed.exit_code != 0
+    error = str(json.loads(failed.stdout))
+    assert 'matches no region' in error
+    assert 'separate sketch-only script' in error
+    assert 'omit the failing selection and show_object()' in error
+    retry = json.loads(failed.stdout)['next_actions'][0]
+    assert '--no-view' in retry and '--no-daemon' in retry
+    import shlex
+    retry_args = shlex.split(retry)
+    assert retry_args[retry_args.index('--params') + 1] == 'HALF_SEPARATION=11'
+    repeated = runner.invoke(cli, retry_args[1:])
+    assert repeated.exit_code != 0
+    assert 'matches no region' in str(json.loads(repeated.stdout))
+    # Capturing show_regions before the exception does not flush a new map.
+    assert set(project.glob('v*/regions/plate.json')) == previous_maps
+    (project / 'recovery.py').write_text(sketch)
+    recovered = runner.invoke(cli, ['run', 'recovery.py', '--label', 'recovery', '--params', 'HALF_SEPARATION=11', '--no-view', '--no-daemon'])
+    assert recovered.exit_code == 0, recovered.output
+    data = json.loads(recovered.stdout)
+    assert data['sketch_only'] and data['outputs']['step'] is None
+    assert data['current_advanced'] is False
+    entry = data['regions']['plate']
+    inspect = runner.invoke(cli, ['inspect', entry['json'], '--id', entry['items'][0]['id'], '--image'])
+    assert inspect.exit_code == 0, inspect.output
+    assert json.loads(inspect.stdout)['image']['status'] == 'success'
