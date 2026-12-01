@@ -471,7 +471,7 @@ def _format_where(terms):
 
 
 def _fmt_point(point):
-    return "(" + ", ".join(f"{round(float(v), 3):g}" for v in point[:2]) + ")"
+    return "(" + ", ".join(repr(float(v)) for v in point[:2]) + ")"
 
 
 __all__ = [

@@ -56,8 +56,7 @@ def test_saved_map_has_versioned_ids_and_measurements(project):
         assert region["index"] == index
         assert region["perimeter"] > 0
         assert set(region["bounds"]) == {"x", "y"}
-        x, y = region["interior"]
-        assert region["selector"] == f"regions.at(({x:g}, {y:g}))"
+        assert region["selector"].startswith("regions.at((")
 
 
 def test_run_response_points_at_inspect(runner, project):
@@ -127,6 +126,8 @@ def test_id_returns_record_and_a_selector_that_builds_that_region(runner, projec
 @pytest.mark.parametrize("entity_id, reason, fragment", [
     ("region_v2_plate_0", "region_id_wrong_map", "version 2, not 1"),
     ("region_v1_lid_0", "region_id_wrong_map", "map 'lid', not 'plate'"),
+    ("region_v1_plate_detail_0", "region_id_wrong_map", "map 'plate_detail', not 'plate'"),
+    ("region_v1_plate_2_0", "region_id_wrong_map", "map 'plate_2', not 'plate'"),
     ("region_v1_plate_4", "region_id_out_of_range", "it has 4 regions"),
     ("face_v1_3", "invalid_region_id", "not a region ID"),
 ])

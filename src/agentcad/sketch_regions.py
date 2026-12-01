@@ -1097,9 +1097,11 @@ def describe_regions(faces, plane, naming=None):
             "area": _round(face.area),
             "center": [_round(local.X), _round(local.Y)],
             "center_global": [_round(center.X), _round(center.Y), _round(center.Z)],
-            "interior": [_round(inside[0]), _round(inside[1])],
+            # These points are executable selections, not display-only metrics.
+            # Rounding can move a narrow region's point into its neighbour.
+            "interior": [float(inside[0]), float(inside[1])],
             "interior_global": [
-                _round(inside_global.X), _round(inside_global.Y), _round(inside_global.Z)
+                float(inside_global.X), float(inside_global.Y), float(inside_global.Z)
             ],
             "holes": len(face.inner_wires()),
             "perimeter": _round(sum(edge.length for edge in face.edges())),
@@ -1111,8 +1113,8 @@ def describe_regions(faces, plane, naming=None):
 
 def region_selector(interior):
     """Copyable build123d selection for the region containing ``interior``."""
-    x, y = (_round(value) for value in interior)
-    return f"regions.at(({x:g}, {y:g}))"
+    x, y = (float(value) for value in interior)
+    return f"regions.at(({x!r}, {y!r}))"
 
 
 def _bounds_json(bounds):

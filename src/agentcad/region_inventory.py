@@ -122,8 +122,8 @@ def resolve(listing, entity_id):
             f"map has {span}.",
             "Copy an id from this map's regions list.",
         )
-    if not entity_id.startswith(prefix):
-        other_version, other_name = int(match.group(1)), match.group(2)
+    other_version, other_name = int(match.group(1)), match.group(2)
+    if (other_version, other_name) != (version, name):
         where = []
         if other_version != version:
             where.append(f"version {other_version}, not {version}")

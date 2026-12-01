@@ -76,13 +76,13 @@ def test_a_hole_moved_off_the_plate_is_refused_not_swapped_for_the_disk():
 
 
 def test_records_carry_signature_edges_and_the_point_form():
-    record = items(plate())[1]
+    regions = plate()
+    record = items(regions)[1]
     assert record["signature"] == {
         "inside": ["rect", "c1"], "outside": ["c2"], "above": ["split"],
     }
     assert record["edges"] == [["c1", "inside"], ["split", "above"], ["c2", "outside"]]
-    x, y = record["interior"]
-    assert record["point_selector"] == f"regions.at(({x:g}, {y:g}))"
+    assert eval(record["point_selector"], {"regions": regions}).is_same(regions[1])
 
 
 def test_every_map_selector_finds_its_own_region():
@@ -211,10 +211,11 @@ def test_reserved_keywords_cannot_name_a_curve(name):
 
 
 # ------------------------------------------------------- points strategy
-def test_points_strategy_keeps_todays_selectors():
+def test_points_strategy_keeps_executable_point_selectors():
     regions = plate(naming="points")
     record = items(regions)[0]
-    assert record["selector"] == "regions.at((-22.998, 7.998))"
+    assert record["selector"].startswith("regions.at((")
+    assert eval(record["selector"], {"regions": regions}).is_same(regions[0])
     assert {"signature", "edges", "point_selector"}.isdisjoint(record)
     with pytest.raises(SketchRegionError, match="region naming is set to 'points'"):
         regions.where(inside=["c1"])
@@ -296,3 +297,19 @@ def test_pasted_selector_builds_the_same_moon_after_an_edit(runner, project):
     assert areas[0] == pytest.approx(140.7295, rel=1e-4)
     assert areas[1] == pytest.approx(lifted[1].area, rel=1e-4)
     assert lifted[1].center().X > 0 and lifted[2].center().X < 0
+
+
+@pytest.mark.parametrize("naming", ["points", "curves"])
+def test_point_selectors_and_interior_records_keep_the_selected_region(naming):
+    # Six significant digits collapse both x coordinates to 1000.12, so the
+    # second selector silently picked the first region. The tiny sketch also
+    # exercises the separate four-decimal rounding of published interiors.
+    for centers, width in [((1000.12, 1000.124), 0.001), ((10.00004, 10.00012), 0.00004)]:
+        regions = sketch_regions(
+            *(Pos(x, 0) * Rectangle(width, 1) for x in centers), naming=naming,
+        )
+        records = describe_regions(regions, regions.plane, naming=regions.naming)
+        for face, record in zip(regions, records):
+            assert eval(record["selector"], {"regions": regions}).is_same(face)
+            assert regions.at(record["interior"]).is_same(face)
+            assert regions.at(record["interior_global"]).is_same(face)
