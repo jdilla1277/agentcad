@@ -1512,11 +1512,9 @@ def _run_sketch_only(
             "regions": _region_map_summaries(result.region_maps),
             "message": (
                 "Dry run of a sketch-only script: region facts only. No map, "
-                "STEP, or version was written."
+                "STEP, or version was written. Run the next action to save the map."
             ),
-            "next_actions": [
-                f"{rerun} — writes the labeled region map PNG",
-            ],
+            "next_actions": [rerun],
         }
         if warnings:
             payload["warnings"] = warnings

@@ -447,7 +447,7 @@ def test_map_recovery_preserves_parameterized_invocation(runner, project, mode):
         assert data['reason'] == 'sketch_only_not_retainable'
     assert json.loads((history / 'agentcad.json').read_text())['versions'] == []
 
-    followup = shlex.split(data['next_actions'][0].split(' — ', 1)[0])
+    followup = shlex.split(data['next_actions'][0])
     for flag in ('--no-view', '--no-preview', '--no-diff', '--no-daemon'):
         assert flag in followup
     assert followup[followup.index('--params') + 1] == 'WIDTH=40'
