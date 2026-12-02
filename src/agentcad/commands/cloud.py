@@ -204,3 +204,34 @@ def docs(page, output_format):
         click.echo(content, nl=not content.endswith("\n"))
     else:
         click.echo(json.dumps(result))
+
+
+@cloud.group()
+def retention():
+    """Read or change account-wide remote design retention. Web shows status only."""
+
+
+@retention.command("status")
+def retention_status():
+    """Read the policy and daily deletion status."""
+    _emit("retention")
+
+
+def _duration(value):
+    return {"keep": None, "1h": 3600, "1d": 86400, "7d": 604800, "30d": 2592000}[value]
+
+
+@retention.command("preview")
+@click.option("--after", required=True, type=click.Choice(["keep", "1h", "1d", "7d", "30d"]))
+def retention_preview(after):
+    """Preview existing-file impact before saving a policy."""
+    _emit("retention_preview", delete_after_seconds=_duration(after))
+
+
+@retention.command("set")
+@click.option("--after", required=True, type=click.Choice(["keep", "1h", "1d", "7d", "30d"]))
+@click.option("--revision", required=True, type=click.IntRange(min=0))
+@click.option("--confirm", required=True, help="Confirmation token from the exact owner-approved preview.")
+def retention_set(after, revision, confirm):
+    """Apply a reviewed policy to existing and future files. Expiration is irreversible."""
+    _emit("retention_set", delete_after_seconds=_duration(after), expected_revision=revision, confirmation=confirm)
