@@ -1452,7 +1452,8 @@ def _refuse_retained_sketch(script, label):
     promoted and would leave unpromoted work in the history. Refuse before
     any version or map is written.
     """
-    meta = click.get_current_context().meta
+    ctx = click.get_current_context()
+    meta = ctx.meta
     flags = [
         flag for flag, key in (
             ("--stage", "change_stage"),
@@ -1463,9 +1464,10 @@ def _refuse_retained_sketch(script, label):
     ]
     if not flags:
         return
-    rerun = ["agentcad", "run", script, "--label", label]
-    if meta.get("experimental_changes"):
-        rerun.append("--experimental-changes")
+    rerun = _run_retry_command(
+        ctx, script=script, label=label or "LABEL",
+        omit=("--stage", "--checks", "--defer-checks", "--idempotency-key"),
+    )
     raise ProjectError(
         "sketch_only_not_retainable",
         f"This script called show_regions() but no show_object(), so it has no "
@@ -1473,7 +1475,7 @@ def _refuse_retained_sketch(script, label):
         "region map was written.",
         f"Rerun without {' / '.join(flags)} to write the region map; stage the "
         "script once it calls show_object() on the extruded regions.",
-        next_actions=[shlex.join(rerun)],
+        next_actions=[rerun],
     )
 
 
@@ -1501,6 +1503,10 @@ def _run_sketch_only(
         "output_type": "sketch",
     }
     if dry_run:
+        rerun = _run_retry_command(
+            click.get_current_context(), script=script, label=label or "LABEL",
+            omit=("--dry-run", "--idempotency-key"),
+        )
         payload = {
             **base,
             "regions": _region_map_summaries(result.region_maps),
@@ -1509,8 +1515,7 @@ def _run_sketch_only(
                 "STEP, or version was written."
             ),
             "next_actions": [
-                f"agentcad run {shlex.quote(script)} --label LABEL — writes the "
-                "labeled region map PNG",
+                f"{rerun} — writes the labeled region map PNG",
             ],
         }
         if warnings:

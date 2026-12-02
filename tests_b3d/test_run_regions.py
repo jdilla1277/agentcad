@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -228,8 +229,13 @@ def test_staged_sketch_only_run_is_refused_before_writing_anything(runner, proje
 
     # The suggested rerun (staging dropped, opt-in kept) writes the map.
     [action] = data["next_actions"]
-    assert action == "agentcad run s.py --label layout --experimental-changes"
-    rerun = runner.invoke(cli, [*action.split()[1:], "--no-view", "--no-daemon"])
+    import shlex
+
+    args = shlex.split(action)
+    assert args[:5] == ["agentcad", "run", "s.py", "--label", "layout"]
+    assert "--experimental-changes" in args and "--stage" not in args
+    assert "--no-view" in args and "--no-daemon" in args
+    rerun = runner.invoke(cli, args[1:])
     assert rerun.exit_code == 0, rerun.output
     rerun_data = json.loads(rerun.stdout)
     assert rerun_data["sketch_only"] is True
@@ -390,3 +396,77 @@ def test_followup_preserves_headless_execution_controls(runner, project):
     solid = json.loads(result.stdout)
     assert solid['outputs']['step']
     assert solid.get('project_viewer') is None
+
+
+@pytest.mark.parametrize('mode', ['dry-run', 'stage', 'checks', 'deferred-checks'])
+def test_map_recovery_preserves_parameterized_invocation(runner, project, mode):
+    import shlex
+
+    history = project / 'alternate history'
+    initialized = runner.invoke(cli, [
+        'init', '--build-dir', str(history), '--runtime', 'build123d', '--no-agent-setup',
+    ])
+    assert initialized.exit_code == 0, initialized.output
+    # Model an existing compatibility project without requiring its optional
+    # engine: every operation here explicitly selects build123d instead.
+    manifest_path = history / 'agentcad.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest['runtime'] = 'cadquery'
+    manifest_path.write_text(json.dumps(manifest))
+    (project / 'layout with spaces.py').write_text(
+        'WIDTH = 20\n'
+        'regions = sketch_regions(rect=Rectangle(WIDTH, 10))\n'
+        'show_regions(regions, name="sized")\n'
+    )
+    checks = project / 'checks with spaces.json'
+    checks.write_text(json.dumps({'schema_version': 1, 'checks': [
+        {'check_id': 'width', 'kind': 'dimension', 'axis': 'x', 'expected_mm': 40},
+    ]}))
+    args = [
+        'run', 'layout with spaces.py', '--label', 'saved map',
+        '--runtime', 'build123d', '--build-dir', str(history),
+        '--params', 'WIDTH=40', '--no-view', '--no-preview', '--no-diff', '--no-daemon',
+    ]
+    if mode == 'dry-run':
+        args += ['--dry-run']
+    else:
+        args += ['--experimental-changes']
+        if mode == 'stage':
+            args += ['--stage']
+        else:
+            args += ['--checks', str(checks)]
+            if mode == 'deferred-checks':
+                args += ['--defer-checks']
+    initial = runner.invoke(cli, args)
+    data = json.loads(initial.stdout)
+    if mode == 'dry-run':
+        assert initial.exit_code == 0, initial.output
+        assert data['regions']['sized']['items'][0]['area'] == pytest.approx(400)
+    else:
+        assert initial.exit_code == 1, initial.output
+        assert data['reason'] == 'sketch_only_not_retainable'
+    assert json.loads((history / 'agentcad.json').read_text())['versions'] == []
+
+    followup = shlex.split(data['next_actions'][0].split(' — ', 1)[0])
+    for flag in ('--no-view', '--no-preview', '--no-diff', '--no-daemon'):
+        assert flag in followup
+    assert followup[followup.index('--params') + 1] == 'WIDTH=40'
+    assert followup[followup.index('--runtime') + 1] == 'build123d'
+    assert Path(followup[followup.index('--build-dir') + 1]).resolve() == history
+    for flag in ('--dry-run', '--stage', '--checks', '--defer-checks', '--idempotency-key'):
+        assert flag not in followup
+
+    # Execute exactly what was returned, with no repaired/added arguments.
+    recovered = runner.invoke(cli, followup[1:])
+    assert recovered.exit_code == 0, recovered.output
+    saved = json.loads(recovered.stdout)
+    assert saved['runtime'] == 'build123d' and saved['runtime_source'] == 'command'
+    assert saved['sketch_only'] and saved['outputs']['step'] is None
+    assert saved['current_advanced'] is False
+    listing_path = (project / saved['regions']['sized']['json']).resolve()
+    assert history in listing_path.parents
+    listing = json.loads(listing_path.read_text())
+    assert listing['dimensions']['width'] == pytest.approx(40)
+    assert listing['regions'][0]['area'] == pytest.approx(400)
+    assert json.loads((project / 'agentcad.json').read_text())['versions'] == []
+    assert json.loads((history / 'agentcad.json').read_text()).get('current') is None
