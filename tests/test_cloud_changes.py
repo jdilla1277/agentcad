@@ -167,3 +167,16 @@ def test_real_module_invocation_rejected_opt_in_has_nonzero_exit():
                            text=True,capture_output=True,timeout=30)
     assert result.returncode==1,result.stdout
     assert json.loads(result.stdout)['reason']=='experimental_changes_required'
+
+
+def test_expired_artifact_does_not_fall_back_or_replace_existing_file(tmp_path):
+    calls=[]
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(410,json={'detail':{'reason':'content_expired','message':'Expired content cannot be restored.'}})
+    target=tmp_path/'source.py';target.write_text('keep existing')
+    with client(handler) as api,pytest.raises(CloudError) as caught:
+        api.change_download(P,R,str(target),kind='source',experimental_changes=True,overwrite=True)
+    assert caught.value.reason=='content_expired'
+    assert len(calls)==1 and '/artifact-info/' in calls[0].url.path
+    assert target.read_text()=='keep existing'

@@ -90,6 +90,26 @@ async def cloud_projects() -> dict:
     return await _cloud_tool("projects")
 
 
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+async def cloud_retention() -> dict:
+    """Read account retention and daily deletion status."""
+    return await _cloud_tool("retention")
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+async def cloud_retention_preview(delete_after_seconds: Literal[3600, 86400, 604800, 2592000] | None) -> dict:
+    """Preview an account-wide policy. Null means Keep. Obtain owner confirmation before applying deletion."""
+    return await _cloud_tool("retention_preview", delete_after_seconds=delete_after_seconds)
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True, idempotentHint=False))
+async def cloud_retention_set(delete_after_seconds: Literal[3600, 86400, 604800, 2592000] | None,
+                              expected_revision: int, confirmation: str) -> dict:
+    """Apply the exact owner-approved preview. Existing files are affected; expiration is irreversible."""
+    return await _cloud_tool("retention_set", delete_after_seconds=delete_after_seconds,
+                             expected_revision=expected_revision, confirmation=confirmation)
+
+
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
 async def cloud_activity(limit: int = 25, cursor: str | None = None) -> dict:
     """Read account-owned cloud job activity, newest first. Use next_cursor for another page, limit 1–100."""

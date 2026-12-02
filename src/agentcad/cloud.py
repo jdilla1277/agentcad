@@ -23,7 +23,7 @@ ACTIVITY_CURSOR = re.compile(r"^[0-9]{20}_job_[0-9a-f]{24}\.json$")
 PERSONAL_KEY = re.compile(r"^acad_sk_[0-9a-f]{24}\.[A-Za-z0-9_-]{43}$")
 MESH_FORMATS = {"stl", "obj", "glb"}
 OPERATIONS = {"create_project", "projects", "project", "run", "import_step", "measure", "inspect",
-              "check_spec", "render", "diff", "export", "job", "download", "activity", "stage", "change", "change_download"}
+              "check_spec", "render", "diff", "export", "job", "download", "activity", "stage", "change", "change_download", "retention", "retention_preview", "retention_set"}
 
 
 class CloudError(Exception):
@@ -132,6 +132,25 @@ class CloudClient:
         if not all(values):
             raise CloudError("missing_config", "Run agentcad account connect, approve in the browser, then agentcad account status. Existing pilot credentials can still use AGENTCAD_API_URL, AGENTCAD_KEY_ID, and AGENTCAD_KEY_SECRET.")
         return cls(*values)
+
+    def retention(self):
+        return self._request("GET", "/v1/retention")
+
+    def retention_preview(self, delete_after_seconds):
+        self._retention_duration(delete_after_seconds)
+        return self._request("POST", "/v1/retention/preview", json={"delete_after_seconds": delete_after_seconds})
+
+    @staticmethod
+    def _retention_duration(value):
+        if value is not None and (type(value) is not int or value not in (3600, 86400, 604800, 2592000)):
+            raise CloudError("invalid_retention", "Use 3600, 86400, 604800, 2592000 seconds, or null for Keep.")
+
+    def retention_set(self, delete_after_seconds, expected_revision, confirmation):
+        self._retention_duration(delete_after_seconds)
+        if type(expected_revision) is not int or expected_revision < 0 or not isinstance(confirmation, str) or not re.fullmatch(r"[0-9a-f]{64}", confirmation):
+            raise CloudError("invalid_retention_confirmation", "Use the revision and confirmation returned by a fresh policy preview.")
+        return self._request("PUT", "/v1/retention", json={"delete_after_seconds": delete_after_seconds,
+            "expected_revision": expected_revision, "confirmation": confirmation})
 
     def activity(self, limit=25, cursor=None):
         if type(limit) is not int or not 1 <= limit <= 100 or (cursor is not None and (not isinstance(cursor, str) or not ACTIVITY_CURSOR.fullmatch(cursor))):
