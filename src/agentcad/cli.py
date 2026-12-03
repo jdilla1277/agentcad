@@ -1090,4 +1090,4 @@ cli.add_command(viewer)
 if __name__ == "__main__":
     # Allow `python -m agentcad.cli ...`; without this the module imports
     # and exits silently. See also agentcad/__main__.py for `python -m agentcad`.
-    cli()
+    raise SystemExit(cli())

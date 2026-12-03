@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 import hashlib
 import ipaddress
 import json
@@ -22,7 +23,7 @@ MESH_LIMIT = 32 * 1024 * 1024
 ACTIVITY_CURSOR = re.compile(r"^[0-9]{20}_job_[0-9a-f]{24}\.json$")
 PERSONAL_KEY = re.compile(r"^acad_sk_[0-9a-f]{24}\.[A-Za-z0-9_-]{43}$")
 MESH_FORMATS = {"stl", "obj", "glb"}
-OPERATIONS = {"create_project", "projects", "project", "run", "import_step", "measure", "inspect",
+OPERATIONS = {"billing_top_up", "billing_top_up_status", "billing", "billing_statement", "create_project", "projects", "project", "run", "import_step", "measure", "inspect",
               "check_spec", "render", "diff", "export", "job", "download", "activity", "retention", "retention_preview", "retention_set"}
 
 
@@ -132,6 +133,59 @@ class CloudClient:
         if not all(values):
             raise CloudError("missing_config", "Run agentcad account connect, approve in the browser, then agentcad account status. Existing pilot credentials can still use AGENTCAD_API_URL, AGENTCAD_KEY_ID, and AGENTCAD_KEY_SECRET.")
         return cls(*values)
+
+    @staticmethod
+    def _test_topup_result(data, *, require_link=True):
+        if data.get("status") != "success" or data.get("currency") != "USD" or data.get("environment") != "test" or not isinstance(data.get("top_up_id"), str) or not re.fullmatch(r"tup_[0-9a-f]{24}", data["top_up_id"]) or data.get("checkout_state") not in {"creating", "open", "paid", "expired"} or not isinstance(data.get("amount_usd"), str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?", data["amount_usd"]):
+            raise CloudError("invalid_checkout_response", "The service did not return a verified test checkout.")
+        url = data.get("checkout_url")
+        if url is not None:
+            if not isinstance(url, str):
+                raise CloudError("invalid_checkout_response", "The checkout link could not be verified.")
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or parsed.netloc != "checkout.stripe.com" or parsed.username or parsed.password:
+                raise CloudError("invalid_checkout_response", "The checkout link could not be verified.")
+        elif require_link:
+            raise CloudError("invalid_checkout_response", "The checkout link could not be verified.")
+        return data
+
+    def billing_top_up(self, amount_usd, idempotency_key, accepted_credit_terms_version, *, test_mode):
+        if test_mode is not True or not isinstance(amount_usd, str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?", amount_usd) or not Decimal("10") <= Decimal(amount_usd) <= Decimal("1000") or not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{16,128}", idempotency_key) or not isinstance(accepted_credit_terms_version, str) or not 1 <= len(accepted_credit_terms_version) <= 80:
+            raise CloudError("invalid_top_up", "Use explicit test mode, a USD amount from 10 to 1000, a saved 16–128 character request key, and the reviewed credit terms version.")
+        try:
+            data = self._test_topup_result(self._request("POST", "/v1/billing/top-ups", json={"amount_usd": amount_usd, "idempotency_key": idempotency_key, "accepted_credit_terms_version": accepted_credit_terms_version, "test_mode": True}))
+            if Decimal(data["amount_usd"]) != Decimal(amount_usd):
+                raise CloudError("invalid_checkout_response", "The checkout amount does not match the reviewed amount.")
+            return data
+        except CloudError as error:
+            error.details.update(idempotency_key=idempotency_key, test_mode=True)
+            raise
+
+    def billing_top_up_status(self, top_up_id, *, test_mode):
+        if test_mode is not True or not isinstance(top_up_id, str) or not re.fullmatch(r"tup_[0-9a-f]{24}", top_up_id):
+            raise CloudError("invalid_top_up", "Use explicit test mode and the top_up_id returned by checkout.")
+        data = self._test_topup_result(self._request("GET", "/v1/billing/top-ups/" + top_up_id, params={"test_mode": "true"}), require_link=False)
+        if data["top_up_id"] != top_up_id or not isinstance(data.get("credited_usd"), str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?", data["credited_usd"]) or type(data.get("dispute_open")) is not bool:
+            raise CloudError("invalid_checkout_response", "The service did not return a verified test receipt.")
+        if Decimal(data["credited_usd"])>Decimal(data["amount_usd"]) or (data["checkout_state"]!="paid" and Decimal(data["credited_usd"])!=0):
+            raise CloudError("invalid_checkout_response", "The test receipt has inconsistent payment confirmation.")
+        return data
+
+    def billing(self):
+        """Read USD promotional/paid credit separately. A read never starts payment."""
+        data = self._request("GET", "/v1/billing")
+        amounts = ["signup_credit_usd", "trial_credit_usd", "paid_credit_usd", "reserved_credit_usd", "available_credit_usd", "amount_due_usd", "payment_shortfall_usd"]
+        if data.get("status") != "success" or data.get("currency") != "USD" or data.get("environment") != "live" or type(data.get("spending_blocked")) is not bool or data.get("billing_mode") not in {"trial", "prepaid", "free_preview"} or type(data.get("payments_enabled")) is not bool or any(not isinstance(data.get(k), str) or not re.fullmatch(r"(?:0|[1-9]\d{0,17})(?:\.\d{1,12})?", data[k]) for k in amounts):
+            raise CloudError("invalid_billing_response", "The service did not return a verified balance. Retry the same read; no payment was started.")
+        return data
+
+    def billing_statement(self, limit=50, before=None):
+        if type(limit) is not int or not 1 <= limit <= 100 or (before is not None and (not isinstance(before, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z\|[A-Za-z0-9_.:-]{1,128}", before))):
+            raise CloudError("invalid_billing_query", "Use a limit from 1 to 100 and the exact returned next_cursor.")
+        data = self._request("GET", "/v1/billing/statement", params={"limit": limit, **({"before": before} if before else {})})
+        if data.get("status") != "success" or data.get("currency") != "USD" or not isinstance(data.get("entries"), list) or len(data["entries"]) > limit or (data.get("next_cursor") is not None and not isinstance(data["next_cursor"], str)):
+            raise CloudError("invalid_billing_response", "The service did not return a verified statement. Retry the same read.")
+        return data
 
     def retention(self):
         return self._request("GET", "/v1/retention")
