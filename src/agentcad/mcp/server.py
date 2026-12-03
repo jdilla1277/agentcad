@@ -91,6 +91,18 @@ async def cloud_projects() -> dict:
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+async def cloud_billing() -> dict:
+    """Read promotional/paid cloud credits and reservations in USD. Does not start payment."""
+    return await _cloud_tool("billing")
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+async def cloud_billing_statement(limit: int = 50, before: str | None = None) -> dict:
+    """Read credit and usage ledger entries. Use returned next_cursor as before. No payment action."""
+    return await _cloud_tool("billing_statement", limit=limit, before=before)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
 async def cloud_retention() -> dict:
     """Read account retention and daily deletion status."""
     return await _cloud_tool("retention")

@@ -207,6 +207,25 @@ def docs(page, output_format):
 
 
 @cloud.group()
+def billing():
+    """Read cloud credits and ledger entries. No command starts payment."""
+
+
+@billing.command("status")
+def billing_status():
+    """Read signup credits, paid balance and reserved credit in USD."""
+    _emit("billing")
+
+
+@billing.command("statement")
+@click.option("--limit", default=50, type=click.IntRange(1, 100))
+@click.option("--before", help="Exact next_cursor from the previous statement page.")
+def billing_statement(limit, before):
+    """Read a page of credit/usage ledger entries, newest first."""
+    _emit("billing_statement", limit=limit, before=before)
+
+
+@cloud.group()
 def retention():
     """Read or change account-wide remote design retention. Web shows status only."""
 

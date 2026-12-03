@@ -22,7 +22,7 @@ MESH_LIMIT = 32 * 1024 * 1024
 ACTIVITY_CURSOR = re.compile(r"^[0-9]{20}_job_[0-9a-f]{24}\.json$")
 PERSONAL_KEY = re.compile(r"^acad_sk_[0-9a-f]{24}\.[A-Za-z0-9_-]{43}$")
 MESH_FORMATS = {"stl", "obj", "glb"}
-OPERATIONS = {"create_project", "projects", "project", "run", "import_step", "measure", "inspect",
+OPERATIONS = {"billing", "billing_statement", "create_project", "projects", "project", "run", "import_step", "measure", "inspect",
               "check_spec", "render", "diff", "export", "job", "download", "activity", "retention", "retention_preview", "retention_set"}
 
 
@@ -132,6 +132,22 @@ class CloudClient:
         if not all(values):
             raise CloudError("missing_config", "Run agentcad account connect, approve in the browser, then agentcad account status. Existing pilot credentials can still use AGENTCAD_API_URL, AGENTCAD_KEY_ID, and AGENTCAD_KEY_SECRET.")
         return cls(*values)
+
+    def billing(self):
+        """Read USD promotional/paid credit separately. A read never starts payment."""
+        data = self._request("GET", "/v1/billing")
+        amounts = ["signup_credit_usd", "trial_credit_usd", "paid_credit_usd", "reserved_credit_usd", "available_credit_usd", "amount_due_usd"]
+        if data.get("status") != "success" or data.get("currency") != "USD" or data.get("billing_mode") not in {"trial", "prepaid", "free_preview"} or type(data.get("payments_enabled")) is not bool or any(not isinstance(data.get(k), str) or not re.fullmatch(r"(?:0|[1-9]\d{0,17})(?:\.\d{1,12})?", data[k]) for k in amounts):
+            raise CloudError("invalid_billing_response", "The service did not return a verified balance. Retry the same read; no payment was started.")
+        return data
+
+    def billing_statement(self, limit=50, before=None):
+        if type(limit) is not int or not 1 <= limit <= 100 or (before is not None and (not isinstance(before, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z\|[A-Za-z0-9_.:-]{1,128}", before))):
+            raise CloudError("invalid_billing_query", "Use a limit from 1 to 100 and the exact returned next_cursor.")
+        data = self._request("GET", "/v1/billing/statement", params={"limit": limit, **({"before": before} if before else {})})
+        if data.get("status") != "success" or data.get("currency") != "USD" or not isinstance(data.get("entries"), list) or len(data["entries"]) > limit or (data.get("next_cursor") is not None and not isinstance(data["next_cursor"], str)):
+            raise CloudError("invalid_billing_response", "The service did not return a verified statement. Retry the same read.")
+        return data
 
     def retention(self):
         return self._request("GET", "/v1/retention")
