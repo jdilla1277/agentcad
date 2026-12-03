@@ -225,6 +225,24 @@ def billing_statement(limit, before):
     _emit("billing_statement", limit=limit, before=before)
 
 
+@billing.command("top-up")
+@click.option("--amount-usd", required=True, help="Reviewed test purchase, from 10 to 1000 USD.")
+@click.option("--idempotency-key", required=True, help="Save a unique key before calling; reuse it after a lost response.")
+@click.option("--accept-credit-terms", required=True, help="Version of the test credit terms reviewed by the owner.")
+@click.option("--test-mode", is_flag=True, required=True, help="Required: only test credit is created.")
+def billing_top_up(amount_usd, idempotency_key, accept_credit_terms, test_mode):
+    """Create a Stripe TEST checkout link after owner agreement. No live payment."""
+    _emit("billing_top_up", amount_usd=amount_usd, idempotency_key=idempotency_key, accepted_credit_terms_version=accept_credit_terms, test_mode=test_mode)
+
+
+@billing.command("top-up-status")
+@click.argument("top_up_id")
+@click.option("--test-mode", is_flag=True, required=True)
+def billing_top_up_status(top_up_id, test_mode):
+    """Read a test payment's confirmed credit; the return URL never grants funds."""
+    _emit("billing_top_up_status", top_up_id=top_up_id, test_mode=test_mode)
+
+
 @cloud.group()
 def retention():
     """Read or change account-wide remote design retention. Web shows status only."""
