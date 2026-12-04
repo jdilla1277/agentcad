@@ -11,7 +11,7 @@ def _emit(operation, **kwargs):
     result = cloud_call(operation, **kwargs)
     click.echo(json.dumps(result))
     if result.get("status") in {"error", "failed"}:
-        raise click.exceptions.Exit(1)
+        raise SystemExit(1)
 
 
 project_arg = click.argument("project")
@@ -27,6 +27,7 @@ def cloud():
     Run agentcad account connect and approve in your browser, or set AGENTCAD_API_URL, AGENTCAD_KEY_ID, and AGENTCAD_KEY_SECRET in the
     process environment. Personal keys use AGENTCAD_API_URL and AGENTCAD_API_KEY instead.
     See agentcad docs cloud. No local project is needed.
+    Use agentcad cloud docs for live first-use guides, without credentials.
     """
 
 
@@ -59,7 +60,7 @@ def get_project(project):
 @cloud.command("run")
 @project_arg
 @click.argument("script")
-@click.option("--label", required=True)
+@click.option("--label", required=True, help="Version label; quote names with spaces. See agentcad docs cloud for character limits.")
 @retry_option
 @cwd_option
 @click.option("--export", "mesh_format", type=click.Choice(["glb"]), help="Generate a part-aware GLB during this build.")
@@ -146,9 +147,10 @@ def export(project, version, formats, idempotency_key):
 @click.argument("job")
 @click.option("--wait", is_flag=True, help="Poll this job for up to 30 seconds.")
 @click.option("--wait-seconds", type=click.IntRange(0, 60), default=None, help="Explicit polling window, at most 60 seconds.")
-def job(project, job, wait, wait_seconds):
+@click.option("--experimental-changes", is_flag=True, help="WIP: opt in for this staged-job read.")
+def job(project, job, wait, wait_seconds, experimental_changes):
     """Read job status and its completed result or measurement. Never resubmit."""
-    _emit("job", project=project, job=job, wait_seconds=wait_seconds if wait_seconds is not None else 30 if wait else 0)
+    _emit("job", project=project, job=job, wait_seconds=wait_seconds if wait_seconds is not None else 30 if wait else 0, experimental_changes=experimental_changes)
 
 
 @cloud.command("download")
@@ -176,3 +178,103 @@ def download(project, destination, job, kind, version, path, overwrite, cwd):
 def activity(limit, cursor):
     """Read recent cloud jobs for this account, newest first."""
     _emit("activity", limit=limit, cursor=cursor)
+
+
+@cloud.command("docs")
+@click.argument("page", required=False)
+@click.option("--format", "output_format", type=click.Choice(["markdown", "json"]), default="markdown", show_default=True)
+def docs(page, output_format):
+    """List live cloud guides or read PAGE. No account or API key is needed.
+
+    Markdown is the default. Use --format json for structured output.
+    Reads the same service-owned content as agentcad.dev/docs/cloud.
+    AGENTCAD_DOCS_URL selects an HTTPS website origin for preview testing.
+    Local CAD reference documentation remains available with agentcad docs.
+    """
+    from agentcad.cloud_docs import read_docs
+    result = read_docs(page)
+    if result["status"] == "error":
+        click.echo(json.dumps(result))
+        raise SystemExit(1)
+    if output_format == "markdown":
+        content = result.get("content")
+        if content is None:
+            content = "# Cloud guides\n\n" + "\n".join(
+                f"- {item['id']}: {item['title']} ({item['availability']})\n  {item['url']}"
+                for item in result["pages"])
+        click.echo(content, nl=not content.endswith("\n"))
+    else:
+        click.echo(json.dumps(result))
+
+
+@cloud.group()
+def changes():
+    """WIP: stage and inspect candidates without replacing accepted geometry."""
+
+
+@changes.command("run")
+@project_arg
+@click.argument("script")
+@click.option("--label", required=True)
+@click.option("--idempotency-key", required=True, help="Save this key before submitting; reuse it for identical retries.")
+@click.option("--requirements", "requirements_file", type=click.Path(dir_okay=False), help="Declared-check JSON file; omission inherits the selected policy.")
+@click.option("--experimental-changes", is_flag=True)
+@cwd_option
+def stage(project, script, label, idempotency_key, requirements_file, experimental_changes, cwd):
+    """Submit a staged edit. Even passing candidates remain unaccepted."""
+    _emit("stage", project=project, script=script, label=label, idempotency_key=idempotency_key,
+          requirements_file=requirements_file, experimental_changes=experimental_changes, cwd=cwd)
+
+
+@changes.command("show")
+@project_arg
+@click.argument("revision")
+@click.option("--experimental-changes", is_flag=True)
+def show_change(project, revision, experimental_changes):
+    """Read retained checks/source/geometry, including failed or interrupted attempts."""
+    _emit("change", project=project, revision=revision, experimental_changes=experimental_changes)
+
+
+@changes.command("download")
+@project_arg
+@click.argument("revision")
+@click.argument("destination")
+@click.option("--kind", type=click.Choice(["step", "source"]), default="step", show_default=True)
+@click.option("--experimental-changes", is_flag=True)
+@click.option("--overwrite", is_flag=True)
+@cwd_option
+def download_change(project, revision, destination, kind, experimental_changes, overwrite, cwd):
+    """Download exact diagnostic STEP or source; never fall back to accepted geometry."""
+    _emit("change_download", project=project, revision=revision, destination=destination, kind=kind,
+          experimental_changes=experimental_changes, overwrite=overwrite, cwd=cwd)
+
+
+@cloud.group()
+def retention():
+    """Read or change account-wide remote design retention. Web shows status only."""
+
+
+@retention.command("status")
+def retention_status():
+    """Read the policy and daily deletion status."""
+    _emit("retention")
+
+
+def _duration(value):
+    return {"keep": None, "1h": 3600, "1d": 86400, "7d": 604800, "30d": 2592000}[value]
+
+
+@retention.command("preview")
+@click.option("--after", required=True, type=click.Choice(["keep", "1h", "1d", "7d", "30d"]))
+def retention_preview(after):
+    """Preview existing-file impact before saving a policy."""
+    _emit("retention_preview", delete_after_seconds=_duration(after))
+
+
+@retention.command("set")
+@click.option("--after", required=True, type=click.Choice(["keep", "1h", "1d", "7d", "30d"]))
+@click.option("--revision", required=True, type=click.IntRange(min=0))
+@click.option("--confirm", required=True, help="Confirmation token from the exact owner-approved preview.")
+def retention_set(after, revision, confirm):
+    """Apply a reviewed policy to existing and future files. Expiration is irreversible."""
+    _emit("retention_set", delete_after_seconds=_duration(after), expected_revision=revision, confirmation=confirm)

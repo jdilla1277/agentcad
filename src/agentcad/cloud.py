@@ -23,7 +23,7 @@ ACTIVITY_CURSOR = re.compile(r"^[0-9]{20}_job_[0-9a-f]{24}\.json$")
 PERSONAL_KEY = re.compile(r"^acad_sk_[0-9a-f]{24}\.[A-Za-z0-9_-]{43}$")
 MESH_FORMATS = {"stl", "obj", "glb"}
 OPERATIONS = {"create_project", "projects", "project", "run", "import_step", "measure", "inspect",
-              "check_spec", "render", "diff", "export", "job", "download", "activity"}
+              "check_spec", "render", "diff", "export", "job", "download", "activity", "stage", "change", "change_download", "retention", "retention_preview", "retention_set"}
 
 
 class CloudError(Exception):
@@ -133,6 +133,25 @@ class CloudClient:
             raise CloudError("missing_config", "Run agentcad account connect, approve in the browser, then agentcad account status. Existing pilot credentials can still use AGENTCAD_API_URL, AGENTCAD_KEY_ID, and AGENTCAD_KEY_SECRET.")
         return cls(*values)
 
+    def retention(self):
+        return self._request("GET", "/v1/retention")
+
+    def retention_preview(self, delete_after_seconds):
+        self._retention_duration(delete_after_seconds)
+        return self._request("POST", "/v1/retention/preview", json={"delete_after_seconds": delete_after_seconds})
+
+    @staticmethod
+    def _retention_duration(value):
+        if value is not None and (type(value) is not int or value not in (3600, 86400, 604800, 2592000)):
+            raise CloudError("invalid_retention", "Use 3600, 86400, 604800, 2592000 seconds, or null for Keep.")
+
+    def retention_set(self, delete_after_seconds, expected_revision, confirmation):
+        self._retention_duration(delete_after_seconds)
+        if type(expected_revision) is not int or expected_revision < 0 or not isinstance(confirmation, str) or not re.fullmatch(r"[0-9a-f]{64}", confirmation):
+            raise CloudError("invalid_retention_confirmation", "Use the revision and confirmation returned by a fresh policy preview.")
+        return self._request("PUT", "/v1/retention", json={"delete_after_seconds": delete_after_seconds,
+            "expected_revision": expected_revision, "confirmation": confirmation})
+
     def activity(self, limit=25, cursor=None):
         if type(limit) is not int or not 1 <= limit <= 100 or (cursor is not None and (not isinstance(cursor, str) or not ACTIVITY_CURSOR.fullmatch(cursor))):
             raise CloudError("invalid_activity_query", "Use a limit from 1 to 100 and the returned activity cursor.")
@@ -241,8 +260,8 @@ class CloudClient:
 
     def run(self, project, script, label, *, cwd=None, idempotency_key=None, export_glb=False):
         route = self._project_route(project)
-        if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", label):
-            raise CloudError("invalid_label", "Supply a short label starting with a letter and containing letters, digits, _ or -.")
+        if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z](?:[A-Za-z0-9 _-]{0,62}[A-Za-z0-9_-])?", label):
+            raise CloudError("invalid_label", "Use 1 to 64 ASCII letters, digits, spaces, _ or -; start with a letter and do not end with a space.")
         if type(export_glb) is not bool:
             raise CloudError("invalid_export", "export_glb must be a boolean.")
         name, data = _input(script, SCRIPT_LIMIT, cwd, (".py",))
@@ -260,6 +279,91 @@ class CloudClient:
                              "The host did not confirm the GLB request. Preserve this job and poll it; do not submit another build. Use a matching host build for build-time GLB.",
                              job=result, idempotency_key=result["idempotency_key"])
         return result
+
+    @staticmethod
+    def _changes_opt_in(experimental_changes):
+        if experimental_changes is not True:
+            raise CloudError("experimental_changes_required", "WIP: explicitly supply experimental_changes=true on every change call.")
+
+    def stage(self, project, script, label, *, cwd=None, idempotency_key=None,
+              experimental_changes=False, requirements_file=None):
+        """Submit one staged attempt; preserve the caller-known key before network work."""
+        self._changes_opt_in(experimental_changes)
+        if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key):
+            raise CloudError("invalid_idempotency_key", "Save and supply an Idempotency-Key before submitting a staged change.")
+        route = self._project_route(project)
+        if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z](?:[A-Za-z0-9 _-]{0,62}[A-Za-z0-9_-])?", label):
+            raise CloudError("invalid_label", "Use a short run label starting with a letter and without trailing spaces.")
+        name, source = _input(script, SCRIPT_LIMIT, cwd, (".py",))
+        try:
+            source.decode("utf-8")
+            if b"\x00" in source:
+                raise ValueError()
+        except (ValueError, UnicodeError):
+            raise CloudError("invalid_script", "Supply nonempty UTF-8 Python without NUL bytes.") from None
+        data = {"label": label, "experimental_changes": "true"}
+        if requirements_file is not None:
+            _, raw = _input(requirements_file, SPEC_LIMIT, cwd)
+            try:
+                requirements = json.loads(raw)
+                if not isinstance(requirements, dict):
+                    raise ValueError()
+                encoded = json.dumps(requirements, allow_nan=False)
+                if len(encoded.encode()) > SPEC_LIMIT:
+                    raise ValueError()
+            except (ValueError, UnicodeError, RecursionError):
+                raise CloudError("invalid_requirements", "Requirements must be a finite JSON object no larger than 256 KiB.") from None
+            data["requirements"] = encoded
+        result = self._submit(route + "/changes/runs", kind="staged_run", idempotency_key=idempotency_key,
+                              data=data, files={"file": (name, source, "text/x-python")})
+        result["next_actions"] = [f"agentcad cloud job {project} {result['id']} --wait --experimental-changes"]
+        return result
+
+    def change(self, project, revision, *, experimental_changes=False):
+        self._changes_opt_in(experimental_changes)
+        if not isinstance(revision, str) or not re.fullmatch(r"r_[0-9a-f]{32}", revision):
+            raise CloudError("invalid_revision", "Use the returned retained revision ID.")
+        result = self._request("GET", self._project_route(project) + f"/changes/{revision}?experimental_changes=true")
+        if (result.get("revision_id") != revision or result.get("project_id") != project
+                or result.get("promotion_mode") != "staged" or result.get("current_advanced") is not False):
+            raise CloudError("invalid_response", "The API returned a mismatched staged revision.")
+        return result
+
+    def change_download(self, project, revision, destination, *, kind="step", cwd=None,
+                        overwrite=False, experimental_changes=False):
+        self._changes_opt_in(experimental_changes)
+        if kind not in {"step", "source"} or type(overwrite) is not bool:
+            raise CloudError("invalid_artifact", "Choose diagnostic step or saved source, with boolean overwrite.")
+        route = self._project_route(project) + f"/changes/{revision}"
+        if not isinstance(revision, str) or not re.fullmatch(r"r_[0-9a-f]{32}", revision):
+            raise CloudError("invalid_revision", "Use the returned retained revision ID.")
+        try:
+            artifact = self._request("GET", route + f"/artifact-info/{kind}?experimental_changes=true")
+            if (artifact.get("project_id") != project or artifact.get("revision_id") != revision
+                    or artifact.get("kind") != kind):
+                raise CloudError("invalid_artifact", "The API returned mismatched artifact metadata.")
+            experimental = artifact.get("experimental_changes")
+        except CloudError as error:
+            if error.details.get("http_status") != 404:
+                raise
+            # Compatibility with the original staged API. New hosts expose an
+            # artifact-only metadata read, independent of receipt availability.
+            change = self.change(project, revision, experimental_changes=True)
+            artifact = change.get("artifacts", {}).get("geometry" if kind == "step" else "source")
+            experimental = change.get("experimental_changes")
+        if not isinstance(artifact, dict) or artifact.get("available") is not True:
+            raise CloudError("artifact_unavailable", "This candidate has no available artifact of that kind; accepted geometry is never substituted.")
+        path, digest, size = (artifact.get(k) for k in ("path", "sha256", "size_bytes"))
+        limit = STEP_LIMIT if kind == "step" else SCRIPT_LIMIT
+        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or type(size) is not int or not 0 < size <= limit):
+            raise CloudError("invalid_artifact", "The API returned an invalid retained artifact binding.")
+        suffix = "geometry/output.step" if kind == "step" else "source.py"
+        route = self._project_route(project) + f"/changes/{revision}/artifacts/{suffix}?experimental_changes=true"
+        result = self._download_artifact(route, project, destination, kind=kind, cwd=cwd, overwrite=overwrite,
+                                         limit=limit, expected_hash=digest, expected_size=size)
+        return {**result, "revision_id": revision, "diagnostic": True,
+                "experimental_changes": experimental}
 
     def import_step(self, project, file, *, cwd=None, idempotency_key=None):
         route = self._project_route(project)
@@ -306,16 +410,19 @@ class CloudClient:
         return self._submit(route + "/diff", kind="diff", idempotency_key=idempotency_key,
                             json={"from_version": _version(from_version), "to_version": _version(to_version)})
 
-    def job(self, project, job, *, wait_seconds=0):
+    def job(self, project, job, *, wait_seconds=0, experimental_changes=False):
         route = self._project_route(project) + f"/jobs/{_id(job, 'job')}"
         if type(wait_seconds) is not int or not 0 <= wait_seconds <= 60:
             raise CloudError("invalid_wait", "wait_seconds must be an integer from 0 to 60. Poll the same job again if it is still running.")
+        if type(experimental_changes) is not bool:
+            raise CloudError("invalid_options", "experimental_changes must be a boolean.")
+        flag = "?experimental_changes=true" if experimental_changes else ""
         deadline = time.monotonic() + wait_seconds
         result = None
         while True:
             timeout = min(30, max(0.1, deadline - time.monotonic())) if wait_seconds else 30
             try:
-                result = self._request("GET", route, timeout=timeout)
+                result = self._request("GET", route + flag, timeout=timeout)
             except CloudError as exc:
                 # A final bounded GET can outlast the remaining wait window.
                 # Preserve only an actual authorized pending response, as the
@@ -331,6 +438,12 @@ class CloudClient:
             time.sleep(min(2, max(0, deadline - time.monotonic())))
             if time.monotonic() >= deadline:
                 break
+        if result.get("kind") == "staged_run" and result.get("revision_id"):
+            try:
+                result["change"] = self.change(project, result["revision_id"], experimental_changes=experimental_changes)
+            except CloudError as exc:
+                exc.details["job"] = result
+                raise
         if result.get("status") == "succeeded":
             try:
                 if result.get("result_url"):
@@ -341,7 +454,7 @@ class CloudClient:
                 exc.details["job"] = result
                 raise
         elif result.get("status") in {"queued", "running"}:
-            result.update(next_actions=[f"agentcad cloud job {project} {job} --wait"], more_at="agentcad docs cloud")
+            result.update(next_actions=[f"agentcad cloud job {project} {job} --wait" + (" --experimental-changes" if experimental_changes else "")], more_at="agentcad docs cloud")
         return result
 
     def download(self, project, destination, *, job=None, kind="step", version=None, path=None, cwd=None, overwrite=False):
@@ -370,12 +483,16 @@ class CloudClient:
                     or not path.endswith("/output.step")):
                 raise CloudError("invalid_artifact", "Use the returned version-relative output.step path.")
             route += f"/versions/{version}/artifacts/{quote(path, safe='/')}"
+        limit = STEP_LIMIT if kind == "step" else MESH_LIMIT if kind in MESH_FORMATS else JSON_LIMIT
+        return self._download_artifact(route, project, destination, kind=kind, cwd=cwd, overwrite=overwrite, limit=limit)
+
+    def _download_artifact(self, route, project, destination, *, kind, cwd, overwrite, limit,
+                           expected_hash=None, expected_size=None):
         target = _local_path(destination, cwd)
         if not target.parent.is_dir() or target.is_symlink() or target.is_dir():
             raise CloudError("invalid_destination", "Choose a file in an existing directory; symlinks and directories are not download destinations.")
         if target.exists() and not overwrite:
             raise CloudError("destination_exists", "The destination exists. Choose a new filename or explicitly set overwrite.")
-        limit = STEP_LIMIT if kind == "step" else MESH_LIMIT if kind in MESH_FORMATS else JSON_LIMIT
         temporary = None
         try:
             with self.http.stream("GET", route) as response:
@@ -406,6 +523,8 @@ class CloudClient:
                     raise CloudError("invalid_response", "The API returned an empty artifact.")
                 if expected is not None and size != expected:
                     raise CloudError("invalid_response", "The artifact ended before its declared length. No partial destination was published.")
+                if expected_size is not None and (size != expected_size or digest.hexdigest() != expected_hash):
+                    raise CloudError("artifact_mismatch", "Retained artifact bytes do not match the saved size/hash. No destination was published.")
                 if overwrite:
                     os.replace(temporary, target)
                 else:

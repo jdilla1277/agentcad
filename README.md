@@ -36,6 +36,10 @@ for the baseline, caveats, and next evaluations.
 
 ## Quick start
 
+For separate local CLI, local MCP, remote CLI, remote MCP, and API instructions,
+see [Choose an AgentCAD setup](docs/setup/README.md). Cloud guides describe the
+production API, self-service keys, and mode-specific capabilities.
+
 Install agentcad, then paste this into Claude Code, Cursor, or any coding agent:
 
 ```
@@ -314,16 +318,20 @@ preservation separately.
 For native tool integration with Claude Code, Cursor, or Windsurf:
 
 ```bash
-pip install agentcad[mcp]
+pip install 'agentcad[mcp]'
 ```
 
 Extras combine: `pip install "agentcad[mcp,cadquery]"` installs both.
 
-Add to `.mcp.json`:
+For Claude Code, add to `.mcp.json` and use the absolute path to your virtual
+environment's Python:
 
 ```json
-{"agentcad": {"command": "python", "args": ["-m", "agentcad.mcp"]}}
+{"mcpServers": {"agentcad": {"command": "/absolute/path/to/.venv/bin/python", "args": ["-m", "agentcad.mcp"]}}}
 ```
+
+Other hosts use their own configuration format. See the
+[local MCP guide](docs/setup/local-mcp.md) for a Codex example and connection checks.
 
 For local STEP/STP/BREP files, call `import_cad` with `file`, `cwd`, and
 `initialize=True` to start a project. Imports prepare typed geometry IDs,
@@ -407,7 +415,7 @@ job, and download tools support that workflow. Set `AGENTCAD_API_URL`,
 Keep credentials in a password manager, outside project files and agent prompts.
 
 For the local cloud CLI, install
-`pip install 'agentcad[cloud]==0.8.1'` (also included in `agentcad[mcp]`),
+`pip install 'agentcad[cloud]==0.8.2'` (also included in `agentcad[mcp]`),
 as shown in the guide above:
 
 ```bash
