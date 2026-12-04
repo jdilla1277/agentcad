@@ -398,8 +398,11 @@ sharing choice after restarting.
   first (a sketch-only run writes a labeled region map, no STEP), then
   extrude the picked regions. Index numbers shift when the sketch changes,
   so name the curves (`sketch_regions(rect=..., hole=...)`) and paste each
-  region's `selector`, e.g. `regions.where(inside=["hole"])`; unnamed
-  sketches select by a point inside, `regions.at((x, y))`. See
+  region's `selector`, e.g. `regions.where(inside=["rect", "hole"])`. It
+  selects by geometry, not a permanent identity: after an edit that changes
+  which curves cross, inspect the new map and pick again. Sketches without
+  named curves, and regions the names can't single out, get a point inside,
+  `regions.at((x, y))`. See
   `agentcad docs patterns`.
 - These are pre-injected by default (no import needed):
   build123d primitives like `Box`, `Cylinder`, `Sphere`, `Plane`, plus
