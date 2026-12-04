@@ -59,7 +59,7 @@ mcp = AgentCADMCP(name="agentcad")
 
 
 async def _cloud_tool(operation, **kwargs):
-    if operation in {"run", "import_step", "check_spec", "download"}:
+    if operation in {"run", "import_step", "check_spec", "download", "stage", "change_download"}:
         # Local tools temporarily chdir on this event loop. Freeze the caller's
         # base directory before yielding so a worker cannot use that temporary cwd.
         try:
@@ -205,14 +205,16 @@ async def cloud_diff(project: str, from_version: int, to_version: int, idempoten
 
 
 @mcp.tool()
-async def cloud_job(project: str, job: str, wait_seconds: int = 0) -> dict:
+async def cloud_job(project: str, job: str, wait_seconds: int = 0, experimental_changes: bool = False) -> dict:
     """Read a cloud job and, when complete, its nested result or measurement.
 
     wait_seconds is 0..60. Queued/running means poll this same job again, not
     resubmit it. Job status is distinct from result.geometry_valid, result.passed,
     and result.comparison_3d.status. A failed job returns its reason.
+    Staged jobs require experimental_changes=True on every poll and include
+    retained change evidence when available. Passing candidates remain unaccepted.
     """
-    return await _cloud_tool("job", project=project, job=job, wait_seconds=wait_seconds)
+    return await _cloud_tool("job", project=project, job=job, wait_seconds=wait_seconds, experimental_changes=experimental_changes)
 
 
 @mcp.tool()
@@ -241,6 +243,47 @@ async def cloud_download(project: str, destination: str, job: str | None = None,
     """
     return await _cloud_tool("download", project=project, destination=destination, job=job, kind=kind,
                        version=version, path=path, cwd=cwd, overwrite=overwrite)
+
+
+@mcp.tool()
+async def cloud_stage(project: str, script: str, label: str, idempotency_key: str,
+                      requirements_file: str | None = None, experimental_changes: bool = False,
+                      cwd: str | None = None) -> dict:
+    """WIP: upload one local Python file into a retained staged attempt, not accepted history.
+
+    Save idempotency_key first; identical retries do not rerun terminal CAD. Optional
+    requirements_file contains declared checks (not version-level check-spec JSON).
+    Omission inherits the selected policy. Poll cloud_job with experimental_changes=True.
+    Job succeeded only means assessment finished; read change.receipt and execution_status.
+    Passing means eligible, not accepted. No hosted promotion is available yet.
+    """
+    return await _cloud_tool("stage", project=project, script=script, label=label,
+                             idempotency_key=idempotency_key, requirements_file=requirements_file,
+                             experimental_changes=experimental_changes, cwd=cwd)
+
+
+@mcp.tool()
+async def cloud_change(project: str, revision: str, experimental_changes: bool = False) -> dict:
+    """WIP: read exact retained checks, source and geometry references, including incomplete attempts.
+
+    Missing geometry stays absent; accepted geometry is never substituted.
+    """
+    return await _cloud_tool("change", project=project, revision=revision, experimental_changes=experimental_changes)
+
+
+@mcp.tool()
+async def cloud_change_download(project: str, revision: str, destination: str,
+                                kind: Literal["step", "source"] = "step",
+                                experimental_changes: bool = False, overwrite: bool = False,
+                                cwd: str | None = None) -> dict:
+    """WIP: save exact diagnostic STEP or source to an explicit local file.
+
+    Verify saved size/hash before publishing; preserve existing files unless overwrite=True.
+    These are candidate diagnostics, not accepted deliverables. Missing artifacts fail explicitly.
+    """
+    return await _cloud_tool("change_download", project=project, revision=revision,
+                             destination=destination, kind=kind, experimental_changes=experimental_changes,
+                             overwrite=overwrite, cwd=cwd)
 
 
 def isolate_protocol_stdout() -> None:
