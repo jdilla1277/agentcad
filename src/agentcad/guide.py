@@ -330,6 +330,38 @@ Before handoff, confirm:
 Export success only means a file was written. The STEP verdict does not certify
 STL, GLB, or OBJ bytes.
 
+For user-facing local inspection images, use the attached MCP Apps viewer in
+clients that advertise support. `inspect(image=True, ...)` displays its exact
+saved PNG; `render(...)` displays its saved views with view selection and
+fit/actual-size viewing. Inspect reports reuse only the images allowed by the
+existing response budgets. Do not replace the viewer with Markdown file links.
+ChatGPT Work on the Mac has been tested with a local MCP viewer. Use Work for
+this setup; the ordinary Chat session does not expose that local server.
+Other clients need their own MCP Apps capability and display check.
+
+Model attachments, prepared viewer data, and human display are separate
+outcomes. A successful tool response does not prove the host displayed it.
+In a client without a usable viewer but with a proven shared-file presentation,
+ask the client/runtime for THIS chat's writable workspace directory, then
+explicitly pass it as `delivery_dir`
+to `inspect(image=True, ...)` or `render(...)`. The directory must already
+exist and share a filesystem with the MCP process; do not guess it or reuse
+another chat's path. ChatGPT does not automatically inject this argument.
+
+Read `workspace_delivery` separately from inspection/render success. Use the
+returned `delivered_path` with the host's supported file presentation. Never
+invent `sandbox:` links for local Mac project paths. A successful copy does
+not prove that a final link opens, or that an image displays inline; check
+those separately. Remote/server paths are not automatically client paths.
+
+To retry delivery, or show a saved image again, call local MCP
+`deliver_image(file=source_path, sha256=SHA256, delivery_dir=WORKSPACE, cwd=...)`.
+Use the returned source path and hash from `image_artifacts` (render) or the
+Inspect image record/receipt. This copies the same saved bytes without CAD
+work. If the source changed, expired or disappeared, report that explicitly;
+do not silently regenerate substitute evidence. Import/cloud delivery and
+the CLI do not accept `delivery_dir` in this first implementation.
+
 ## Record feedback
 
 Keep recording friction, useful workarounds, and positive observations while
