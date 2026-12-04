@@ -157,4 +157,3 @@ def test_interior_point_is_deep_inside_and_none_when_empty():
 def test_label_style_accepts_explicit_font_size():
     style = label_layout.LabelStyle(800, 600, font_size=31)
     assert style.font_size == 31
-
