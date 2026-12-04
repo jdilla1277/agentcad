@@ -37,7 +37,7 @@ jobs:
         run: pytest tests/test_metrics.py tests/test_compound_metrics_workflow.py tests/test_part_connections.py tests/test_part_overlaps.py tests/test_part_contact_workflow.py tests/test_run_timings.py -q
 
       - name: Run cloud adapter and local MCP contracts
-        run: pytest tests/test_cloud_docs.py tests/test_account.py tests/test_cloud.py tests/test_cloud_surface.py tests/test_cloud_labels.py tests/test_cloud_exports.py tests/test_mcp_server.py tests/test_inspection_delivery.py tests/test_default_inspection_policy.py tests/test_inspection_snapshots.py tests/test_inspection_cache.py tests/test_inspection_artifacts.py tests/test_experimental_inspect.py -q
+        run: pytest tests/test_cloud_docs.py tests/test_account.py tests/test_cloud.py tests/test_cloud_surface.py tests/test_cloud_labels.py tests/test_cloud_exports.py tests/test_mcp_server.py tests/test_image_delivery.py tests/test_inspection_delivery.py tests/test_default_inspection_policy.py tests/test_inspection_snapshots.py tests/test_inspection_cache.py tests/test_inspection_artifacts.py tests/test_experimental_inspect.py -q
 
       - name: Run stable skill publication guardrails
         run: pytest tests/test_skill_publication.py tests/test_generate_skill_md.py -q
@@ -86,7 +86,7 @@ jobs:
             tests/test_render.py::test_render_shape_produces_png \
             tests/test_render_cmd.py::test_render_defaults_to_800_by_600 \
             tests/test_render_cmd.py::test_render_unavailable_returns_actionable_json \
-            tests_b3d/test_daemon_request_isolation.py -q
+            tests_b3d/test_daemon_request_isolation.py tests_b3d/test_workspace_image_delivery.py -q
 
   python310:
     runs-on: ubuntu-22.04
@@ -187,7 +187,7 @@ jobs:
             tests_b3d/test_generated_inspection.py \
             tests_b3d/test_mcp_import.py \
             tests_b3d/test_import_retries.py \
-            tests/test_cadquery_optional.py tests/test_written_mesh_validation.py tests/test_run_guidance.py tests_b3d/test_step_output_contract.py tests_b3d/test_runner.py tests_b3d/test_export_cmd.py tests_b3d/test_render_cmd.py tests_b3d/test_inspect.py tests_b3d/test_diff.py tests_b3d/test_view.py tests_b3d/test_daemon_request_isolation.py -q
+            tests/test_cadquery_optional.py tests/test_written_mesh_validation.py tests/test_run_guidance.py tests_b3d/test_step_output_contract.py tests_b3d/test_runner.py tests_b3d/test_export_cmd.py tests_b3d/test_render_cmd.py tests_b3d/test_inspect.py tests_b3d/test_diff.py tests_b3d/test_view.py tests_b3d/test_daemon_request_isolation.py tests_b3d/test_workspace_image_delivery.py -q
 
       - name: Run default-profile daemon election and state guardrails
         run: pytest tests/test_daemon_state.py tests/test_daemon_election.py tests/test_daemon_platform.py -q
