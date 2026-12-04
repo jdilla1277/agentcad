@@ -330,9 +330,20 @@ Before handoff, confirm:
 Export success only means a file was written. The STEP verdict does not certify
 STL, GLB, or OBJ bytes.
 
-For user-facing images through the local MCP, model image attachments and
-viewable chat files are separate outcomes. Ask the client/runtime for THIS
-chat's writable workspace directory, then explicitly pass it as `delivery_dir`
+For user-facing local inspection images, use the attached MCP Apps viewer in
+clients that advertise support. `inspect(image=True, ...)` displays its exact
+saved PNG; `render(...)` displays its saved views with view selection and
+fit/actual-size viewing. Inspect reports reuse only the images allowed by the
+existing response budgets. Do not replace the viewer with Markdown file links.
+ChatGPT Work on the Mac has been tested with a local MCP viewer. Use Work for
+this setup; the ordinary Chat session does not expose that local server.
+Other clients need their own MCP Apps capability and display check.
+
+Model attachments, prepared viewer data, and human display are separate
+outcomes. A successful tool response does not prove the host displayed it.
+In a client without a usable viewer but with a proven shared-file presentation,
+ask the client/runtime for THIS chat's writable workspace directory, then
+explicitly pass it as `delivery_dir`
 to `inspect(image=True, ...)` or `render(...)`. The directory must already
 exist and share a filesystem with the MCP process; do not guess it or reuse
 another chat's path. ChatGPT does not automatically inject this argument.

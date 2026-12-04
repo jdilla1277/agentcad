@@ -16,6 +16,7 @@ def _payload(result):
 
 
 def test_real_inspect_and_four_renders_deliver_to_two_chat_workspaces(tmp_path, monkeypatch):
+    monkeypatch.setattr(server.image_ui, 'supported', lambda mcp: True)
     project = tmp_path / 'CAD project with spaces'; project.mkdir()
     workspace_one, workspace_two = tmp_path / 'chat one', tmp_path / 'chat two'
     workspace_one.mkdir(); workspace_two.mkdir()
@@ -36,9 +37,18 @@ def test_real_inspect_and_four_renders_deliver_to_two_chat_workspaces(tmp_path, 
     assert source.read_bytes() == copied.read_bytes() == base64.b64decode(result.content[1].data)
     assert hashlib.sha256(copied.read_bytes()).hexdigest() == receipt['sha256']
     assert body['workspace_delivery']['display_status'] == 'not_verified'
-    rendered = server.render(str(step), 'front,right,top,iso', str(project), delivery_dir=str(workspace_two))
+    viewer = result.meta[server.image_ui.PAYLOAD_KEY]
+    assert base64.b64decode(viewer['images'][0]['data']) == source.read_bytes()
+    assert viewer['images'][0]['sha256'] == receipt['sha256']
+    render_result = server.render(str(step), 'front,right,top,iso', str(project), delivery_dir=str(workspace_two))
+    rendered = _payload(render_result)
     assert rendered['status'] == 'success', rendered
     assert len(rendered['image_artifacts']) == len(rendered['workspace_delivery']['files']) == 4
+    render_images = render_result.meta[server.image_ui.PAYLOAD_KEY]['images']
+    assert [row['label'] for row in render_images] == ['front', 'right', 'top', 'iso']
+    for row, reference in zip(render_images, rendered['image_artifacts']):
+        assert base64.b64decode(row['data']) == Path(reference['source_path']).read_bytes()
+        assert row['sha256'] == reference['sha256']
     before = source.stat().st_mtime_ns
     def forbidden(*args, **kwargs):
         raise AssertionError('Independent delivery must not invoke CLI or CAD')

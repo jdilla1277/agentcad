@@ -37,7 +37,7 @@ jobs:
         run: pytest tests/test_metrics.py tests/test_compound_metrics_workflow.py tests/test_part_connections.py tests/test_part_overlaps.py tests/test_part_contact_workflow.py tests/test_run_timings.py -q
 
       - name: Run cloud adapter and local MCP contracts
-        run: pytest tests/test_cloud_docs.py tests/test_account.py tests/test_cloud.py tests/test_cloud_surface.py tests/test_cloud_labels.py tests/test_cloud_exports.py tests/test_mcp_server.py tests/test_image_delivery.py tests/test_inspection_delivery.py tests/test_default_inspection_policy.py tests/test_inspection_snapshots.py tests/test_inspection_cache.py tests/test_inspection_artifacts.py tests/test_experimental_inspect.py -q
+        run: pytest tests/test_cloud_docs.py tests/test_account.py tests/test_cloud.py tests/test_cloud_surface.py tests/test_cloud_labels.py tests/test_cloud_exports.py tests/test_mcp_server.py tests/test_image_delivery.py tests/test_mcp_image_ui.py tests/test_inspection_delivery.py tests/test_default_inspection_policy.py tests/test_inspection_snapshots.py tests/test_inspection_cache.py tests/test_inspection_artifacts.py tests/test_experimental_inspect.py -q
 
       - name: Run stable skill publication guardrails
         run: pytest tests/test_skill_publication.py tests/test_generate_skill_md.py -q
@@ -270,4 +270,4 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x1024x24 +extension GLX" \
             env LIBGL_ALWAYS_SOFTWARE=1 pytest \
             tests/test_viewer_browser.py tests/test_viewer_regressions_browser.py tests/test_live_viewer_browser.py tests/test_working_viewer_browser.py tests/test_live_review_browser.py tests/test_feedback_viewer.py \
-            tests/test_validation_guidance.py -q -k 'not webkit'
+            tests/test_validation_guidance.py tests/test_mcp_image_ui_browser.py -q -k 'not webkit'

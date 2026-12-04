@@ -17,6 +17,7 @@ from mcp.types import ToolAnnotations, CallToolResult, ImageContent, TextContent
 
 from agentcad.cli import cli
 from agentcad.cloud import CloudError, cloud_call
+from agentcad.mcp import image_ui
 
 class AgentCADMCP(FastMCP):
     async def list_tools(self):
@@ -56,14 +57,25 @@ class AgentCADMCP(FastMCP):
 
 
 mcp = AgentCADMCP(name="agentcad", instructions=(
-    "PNG attachments let the agent inspect images; user-visible delivery is separate. "
-    "For local inspect(image=True) or render, explicitly pass delivery_dir from the "
+    "Local inspect and render include an image viewer in MCP Apps-capable hosts. "
+    "Use that attached viewer for human-visible images; do not replace it with Markdown file links. "
+    "PNG attachments let the agent inspect images; a successful tool response does not prove human display. "
+    "When a host cannot render the viewer and has a proven shared-file presentation path, "
+    "local inspect(image=True) or render can explicitly pass delivery_dir from the "
     "current client's writable workspace when it shares the MCP filesystem. Never guess "
     "or remember another chat's directory. Retry saved PNG bytes with deliver_image and "
     "their hash. Use the returned delivered_path in the host's supported presentation; "
     "do not invent sandbox: URLs for Mac paths. Verify final links and inline display "
     "separately. Remote/cloud filesystems are not automatically shared."
 ))
+
+
+@mcp.resource(image_ui.URI, name="AgentCAD inspection and render images", mime_type=image_ui.MIME_TYPE,
+              meta={'ui': {'prefersBorder': True, 'csp': {'connectDomains': [], 'resourceDomains': []}},
+                    'openai/widgetDescription': 'Saved AgentCAD inspection images or rendered views, with view selection and fit or actual-size viewing.'})
+def image_viewer() -> str:
+    """Self-contained viewer; image bytes arrive with the tool result, not URLs."""
+    return image_ui.html()
 
 
 async def _cloud_tool(operation, **kwargs):
@@ -749,7 +761,7 @@ def deliver_image(file: str, sha256: str, delivery_dir: str, cwd: str) -> dict:
             'workspace_delivery': delivery, '_exit_code': 1 if failed else 0}
 
 
-@mcp.tool()
+@mcp.tool(meta=image_ui.TOOL_META)
 def render(
     step_file: str,
     view: str,
@@ -763,6 +775,9 @@ def render(
     delivery_dir: str | None = None,
 ) -> dict:
     """Render PNG views of an existing STEP file.
+
+    MCP Apps-capable clients receive a viewer for the saved views automatically.
+    Use the attached viewer for the human; do not fabricate Markdown image URLs.
 
     Args:
         step_file: Path to the STEP file.
@@ -816,6 +831,10 @@ def render(
                 copied = any(row['status'] in {'copied', 'reused'} for row in delivery['files'])
                 delivery['status'] = 'partial' if copied else 'failed'
             result['workspace_delivery'] = delivery
+    if image_ui.supported(mcp):
+        attachments, descriptors, errors = image_ui.render_attachments(result.get('image_artifacts', []))
+        return image_ui.present(result, operation='render', attachments=attachments,
+                                descriptors=descriptors, errors=[*result.get('image_artifact_errors', []), *errors])
     return result
 
 
@@ -888,7 +907,7 @@ def measure(
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(meta=image_ui.TOOL_META)
 def inspect(
     file: str,
     cwd: str,
@@ -927,6 +946,9 @@ def inspect(
 
     Typed IDs, images, reports, jobs, snapshots and artifact-byte retrieval are
     available without opt-in. experimental_inspect is an ignored compatibility input.
+    MCP Apps-capable clients display attached images in the tool's viewer;
+    do not replace it with Markdown image/file links. Existing report image
+    budgets still apply. A successful tool call does not prove human display.
 
     Args:
         file: Path to the STEP file.
@@ -1057,8 +1079,11 @@ def inspect(
             source = str(Path(os.path.abspath(Path(cwd) / result['image']['png'])))
             reference = {'source_path': source, 'sha256': result['image']['png_sha256'], 'mime_type': 'image/png'}
             result['workspace_delivery'] = _workspace_images([reference], delivery_dir, cwd=cwd)
-    return _with_images(result, media, cwd=cwd,
-                        image_root=report_payload["inventory"]["image_root"] if report and media else None)
+    packaged = _with_images(result, media, cwd=cwd,
+                            image_root=report_payload["inventory"]["image_root"] if report and media else None)
+    if image_ui.supported(mcp):
+        return image_ui.present(packaged, operation='inspect', descriptors=media)
+    return packaged
 
 
 @mcp.tool()

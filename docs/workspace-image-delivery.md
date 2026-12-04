@@ -4,7 +4,15 @@ AgentCAD can return an image to an agent without the chat showing a usable image
 
 This capability is available in source builds exposing `deliver_image`. Check MCP discovery before using it; AgentCAD 0.8.3 does not support these parameters. The first implementation covers `inspect(image=True)`, `render`, and independent retries. `import_cad`, cloud tools and the CLI are unchanged.
 
-## Local fallback and standard UI integration
+## Prefer the built-in image viewer
+
+In source builds with MCP Apps support, local `inspect(image=True)`, image-bearing inspection reports, and `render` have an attached image viewer. A compatible host displays the saved PNGs directly, with view selection and fit/actual-size viewing. No workspace path or `delivery_dir` is required. Inspection reports reuse only their already-delivered image attachments, preserving the report's image and response budgets. Render's model-visible response remains JSON; its viewer images travel in UI-only metadata. Ordinary tool-only clients retain their existing responses.
+
+Local MCP Apps display was verified in **ChatGPT Work on Mac**. Use Work for that setup. A separate ordinary Chat session did not expose the local server; that is a tool-availability distinction, not a PNG-rendering failure. Other clients and versions require their own display check. The standalone compatibility test passed in two fresh Work chats; the integrated inspect/render viewer needs its own end-to-end acceptance check before release.
+
+The UI transport is bounded to nine images and 16 MiB of raw PNG bytes per result. Larger or unavailable views are reported in the viewer; the original saved image references remain in the tool response. A changed, missing or expired PNG is not silently regenerated. Tool success and prepared viewer data do not prove human-visible display. The viewer needs no external image URL and does not fabricate a `sandbox:` URL.
+
+## Optional shared-filesystem fallback
 
 `delivery_dir` is an optional AgentCAD convention for an explicitly shared local filesystem, not automatic ChatGPT workspace injection or a portable MCP display guarantee. For a user-visible integration, OpenAI recommends [MCP Apps](https://developers.openai.com/plugins/build/chatgpt-ui), associating tools with a UI resource. Its [desktop file-opening extension](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#opening-local-files) is available to MCP Apps only when the host advertises the capability. Plain MCP servers cannot assume that UI bridge exists.
 

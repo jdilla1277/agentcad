@@ -84,6 +84,19 @@ def image_reference(file):
     return _read_image(file)
 
 
+def read_saved_png(file, sha256, *, max_bytes):
+    """Read bounded, pinned saved bytes for a local UI without doing CAD work."""
+    with _saved_png(file) as (_path, stream, before):
+        if before.st_size > max_bytes:
+            raise ImageDeliveryError('image_too_large', 'Saved PNG exceeds the viewer limit.')
+        data = stream.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise ImageDeliveryError('image_too_large', 'Saved PNG exceeds the viewer limit.')
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise ImageDeliveryError('image_hash_mismatch', 'Saved PNG changed before display preparation; no replacement image was used.')
+    return data
+
+
 def _workspace(delivery_dir):
     if not isinstance(delivery_dir, str) or not delivery_dir or not Path(delivery_dir).is_absolute():
         raise ImageDeliveryError('invalid_delivery_dir', 'delivery_dir must be the current client-supplied absolute workspace directory.')
