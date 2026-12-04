@@ -382,9 +382,12 @@ class CurveContext(NamingContext):
         hits = [r for r in records if self._matches(r, terms)]
         call = _format_where(terms)
         if not hits:
+            reason = self._side_hint(terms) or (
+                "The curves no longer cross the way this description assumes"
+                f"{self._nearest_hint(records, terms)}."
+            )
             raise SketchRegionError(
-                f"{call} matches no region. The curves no longer cross the way "
-                f"this description assumes{self._nearest_hint(records, terms)}. "
+                f"{call} matches no region. {reason} "
                 "Inspect the new map and pick again. To save a map after this failure, "
                 "run a separate sketch-only script with show_regions(regions); "
                 "omit the failing selection and show_object()."
@@ -403,6 +406,38 @@ class CurveContext(NamingContext):
                 "that tells them apart, or use regions.where_all(...) to take all of them."
             )
         return hits[0]["face"]
+
+    def _side_hint(self, terms):
+        """Explain a side term the named curve can never have, e.g. above= on a
+        line that is now steeper than 45 degrees; "" when every term fits."""
+        hints = []
+        for key, name in terms:
+            if key not in ("above", "below", "left", "right"):
+                continue
+            for curve in self.curves:
+                if name not in (curve.name, curve.group):
+                    continue
+                label = f'"{curve.name}"'
+                if curve.areas:
+                    hint = (f"{label} is a closed shape, so it has inside/outside, "
+                            f"not {key}: use inside= or outside=.")
+                elif curve.line is None:
+                    hint = (f"{label} is a curved open edge, which has no sides: "
+                            "use touching= or regions.at((x, y)).")
+                else:
+                    (ax, ay), (bx, by) = curve.line
+                    steep = abs(by - ay) > abs(bx - ax)
+                    if steep and key in ("above", "below"):
+                        hint = (f"{label} is steeper than 45 degrees, so it has left/right "
+                                f"sides, not above/below: use left={label} or right={label}.")
+                    elif not steep and key in ("left", "right"):
+                        hint = (f"{label} is flatter than 45 degrees, so it has above/below "
+                                f"sides, not left/right: use above={label} or below={label}.")
+                    else:
+                        continue
+                if hint not in hints:
+                    hints.append(hint)
+        return " ".join(hints)
 
     def _nearest_hint(self, records, terms):
         best = None

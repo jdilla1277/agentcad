@@ -189,6 +189,23 @@ def test_vertical_lines_split_left_and_right():
     ]
 
 
+@pytest.mark.parametrize("curves, query, expected", [
+    # The line was flat when the selector was written, then rotated past 45°.
+    ({"cut": Line((-10, -15), (10, 15))}, {"above": "cut"},
+     'steeper than 45 degrees, so it has left/right sides, not above/below: use left="cut" or right="cut"'),
+    ({"cut": Line((-30, -5), (30, 5))}, {"left": "cut"},
+     'flatter than 45 degrees, so it has above/below sides, not left/right: use above="cut" or below="cut"'),
+    ({"cut": Line((-30, -5), (30, 5))}, {"above": "rect"},
+     '"rect" is a closed shape, so it has inside/outside, not above'),
+])
+def test_a_side_the_curve_cannot_have_says_which_sides_it_has(curves, query, expected):
+    regions = sketch_regions(rect=Rectangle(60, 30), **curves)
+    with pytest.raises(SketchRegionError) as exc:
+        regions.where(**query)
+    assert expected in str(exc.value)
+    assert "no longer cross" not in str(exc.value)  # the generic guess is replaced
+
+
 def test_slices_search_only_their_own_regions():
     regions = plate()
     assert len(regions[2:].where_all(inside=["c1"])) == 3  # lens halves + lower-left moon
