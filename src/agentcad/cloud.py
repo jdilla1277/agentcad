@@ -23,7 +23,7 @@ MESH_LIMIT = 32 * 1024 * 1024
 ACTIVITY_CURSOR = re.compile(r"^[0-9]{20}_job_[0-9a-f]{24}\.json$")
 PERSONAL_KEY = re.compile(r"^acad_sk_[0-9a-f]{24}\.[A-Za-z0-9_-]{43}$")
 MESH_FORMATS = {"stl", "obj", "glb"}
-OPERATIONS = {"billing_top_up", "billing_top_up_status", "billing", "billing_statement", "create_project", "projects", "project", "run", "import_step", "measure", "inspect",
+OPERATIONS = {"billing_prices", "billing_top_up", "billing_top_up_status", "billing", "billing_statement", "create_project", "projects", "project", "run", "import_step", "measure", "inspect",
               "check_spec", "render", "diff", "export", "job", "download", "activity", "stage", "change", "change_download", "retention", "retention_preview", "retention_set"}
 
 
@@ -171,6 +171,10 @@ class CloudClient:
             raise CloudError("invalid_checkout_response", "The test receipt has inconsistent payment confirmation.")
         return data
 
+    def billing_prices(self):
+        """Read the published compute rate and maximum charge before submitting."""
+        return self._request("GET", "/v1/billing/prices")
+
     def billing(self):
         """Read USD promotional/paid credit separately. A read never starts payment."""
         data = self._request("GET", "/v1/billing")
@@ -243,7 +247,10 @@ class CloudClient:
                 detail = "API request rejected"
             reason = detail.get("reason", "http_error") if isinstance(detail, dict) else "http_error"
             message = detail.get("message", "API request rejected") if isinstance(detail, dict) else str(detail)
-            raise CloudError(self._redact(str(reason))[:80], self._redact(str(message))[:500], http_status=response.status_code)
+            details = {"http_status": response.status_code}
+            if response.status_code == 402 and isinstance(detail, dict) and isinstance(detail.get("billing"), dict):
+                details["billing"] = self._redact(detail["billing"])
+            raise CloudError(self._redact(str(reason))[:80], self._redact(str(message))[:500], **details)
 
     def _request(self, method, path, **kwargs):
         try:

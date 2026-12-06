@@ -209,7 +209,13 @@ def docs(page, output_format):
 
 @cloud.group()
 def billing():
-    """Read cloud credits and ledger entries. No command starts payment."""
+    """Read cloud prices and credits or request a test top-up."""
+
+
+@billing.command("prices")
+def billing_prices():
+    """Read the compute rate, minimum, and maximum by job type."""
+    _emit("billing_prices")
 
 
 @billing.command("status")

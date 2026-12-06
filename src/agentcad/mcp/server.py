@@ -115,6 +115,12 @@ async def cloud_projects() -> dict:
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+async def cloud_billing_prices() -> dict:
+    """Read the compute rate, minimum, and maximum charge before submitting a job."""
+    return await _cloud_tool("billing_prices")
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
 async def cloud_billing() -> dict:
     """Read promotional/paid cloud credits and reservations in USD. Does not start payment."""
     return await _cloud_tool("billing")

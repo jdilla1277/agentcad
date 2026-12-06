@@ -47,6 +47,8 @@ SECTIONS = {
         "  Pass --cursor NEXT_CURSOR for the next page; cloud_activity offers the\n"
         "  same read through local or hosted MCP. Refresh to see current status.\n"
         "Cloud credits (unreleased; requires a billing-enabled host):\n"
+        "  agentcad cloud billing prices lists the rate and maximum charge per job type. MCP: cloud_billing_prices.\n"
+        "  When metering is enabled, cloud job and activity contain the job charge receipt.\n"
         "  agentcad cloud billing status reads free signup/paid/reserved credit in USD.\n"
         "  New accounts receive one $100 USD signup grant per workspace, shared by keys.\n"
         "  agentcad cloud billing statement --limit 50 reads ledger entries.\n"
