@@ -23,6 +23,8 @@ class AgentCADMCP(FastMCP):
     async def list_tools(self):
         tools = await super().list_tools()
         for tool in tools:
+            if "experimental_geometry_search" in tool.inputSchema.get("properties", {}):
+                tool.inputSchema["properties"]["experimental_geometry_search"]["description"] = "Explicit per-call WIP opt-in for exact geometry queries, retained pages and candidate-manifest retrieval; default false."
             if "experimental_inspect" in tool.inputSchema.get("properties", {}):
                 tool.inputSchema["properties"]["experimental_inspect"]["description"] = "Deprecated compatibility input; ignored. Milestone 2 import and Inspect features are available without opt-in."
                 tool.inputSchema["properties"]["experimental_inspect"]["deprecated"] = True
@@ -36,6 +38,8 @@ class AgentCADMCP(FastMCP):
         return tools
 
     async def call_tool(self, name, arguments):
+        if arguments and "experimental_geometry_search" in arguments and type(arguments["experimental_geometry_search"]) is not bool:
+            raise ValueError(f"Invalid {name} arguments: experimental_geometry_search must be a boolean.")
         if arguments and "experimental_inspect" in arguments and type(arguments["experimental_inspect"]) is not bool:
             raise ValueError(f"Invalid {name} arguments: experimental_inspect must be a boolean.")
         if arguments and "experimental_changes" in arguments and type(arguments["experimental_changes"]) is not bool:
@@ -79,7 +83,7 @@ def image_viewer() -> str:
 
 
 async def _cloud_tool(operation, **kwargs):
-    if operation in {"run", "import_step", "check_spec", "download"}:
+    if operation in {"run", "import_step", "check_spec", "download", "stage", "change_download"}:
         # Local tools temporarily chdir on this event loop. Freeze the caller's
         # base directory before yielding so a worker cannot use that temporary cwd.
         try:
@@ -225,14 +229,16 @@ async def cloud_diff(project: str, from_version: int, to_version: int, idempoten
 
 
 @mcp.tool()
-async def cloud_job(project: str, job: str, wait_seconds: int = 0) -> dict:
+async def cloud_job(project: str, job: str, wait_seconds: int = 0, experimental_changes: bool = False) -> dict:
     """Read a cloud job and, when complete, its nested result or measurement.
 
     wait_seconds is 0..60. Queued/running means poll this same job again, not
     resubmit it. Job status is distinct from result.geometry_valid, result.passed,
     and result.comparison_3d.status. A failed job returns its reason.
+    Staged jobs require experimental_changes=True on every poll and include
+    retained change evidence when available. Passing candidates remain unaccepted.
     """
-    return await _cloud_tool("job", project=project, job=job, wait_seconds=wait_seconds)
+    return await _cloud_tool("job", project=project, job=job, wait_seconds=wait_seconds, experimental_changes=experimental_changes)
 
 
 @mcp.tool()
@@ -261,6 +267,47 @@ async def cloud_download(project: str, destination: str, job: str | None = None,
     """
     return await _cloud_tool("download", project=project, destination=destination, job=job, kind=kind,
                        version=version, path=path, cwd=cwd, overwrite=overwrite)
+
+
+@mcp.tool()
+async def cloud_stage(project: str, script: str, label: str, idempotency_key: str,
+                      requirements_file: str | None = None, experimental_changes: bool = False,
+                      cwd: str | None = None) -> dict:
+    """WIP: upload one local Python file into a retained staged attempt, not accepted history.
+
+    Save idempotency_key first; identical retries do not rerun terminal CAD. Optional
+    requirements_file contains declared checks (not version-level check-spec JSON).
+    Omission inherits the selected policy. Poll cloud_job with experimental_changes=True.
+    Job succeeded only means assessment finished; read change.receipt and execution_status.
+    Passing means eligible, not accepted. No hosted promotion is available yet.
+    """
+    return await _cloud_tool("stage", project=project, script=script, label=label,
+                             idempotency_key=idempotency_key, requirements_file=requirements_file,
+                             experimental_changes=experimental_changes, cwd=cwd)
+
+
+@mcp.tool()
+async def cloud_change(project: str, revision: str, experimental_changes: bool = False) -> dict:
+    """WIP: read exact retained checks, source and geometry references, including incomplete attempts.
+
+    Missing geometry stays absent; accepted geometry is never substituted.
+    """
+    return await _cloud_tool("change", project=project, revision=revision, experimental_changes=experimental_changes)
+
+
+@mcp.tool()
+async def cloud_change_download(project: str, revision: str, destination: str,
+                                kind: Literal["step", "source"] = "step",
+                                experimental_changes: bool = False, overwrite: bool = False,
+                                cwd: str | None = None) -> dict:
+    """WIP: save exact diagnostic STEP or source to an explicit local file.
+
+    Verify saved size/hash before publishing; preserve existing files unless overwrite=True.
+    These are candidate diagnostics, not accepted deliverables. Missing artifacts fail explicitly.
+    """
+    return await _cloud_tool("change_download", project=project, revision=revision,
+                             destination=destination, kind=kind, experimental_changes=experimental_changes,
+                             overwrite=overwrite, cwd=cwd)
 
 
 def isolate_protocol_stdout() -> None:
@@ -344,6 +391,27 @@ def _invoke(args: list[str], cwd: str | None = None, *, input: str | None = None
     )
 
 
+def _with_region_map_image(result, *, cwd):
+    """Attach a saved region map PNG; its bytes must match png_sha256."""
+    image = result.get("image") or {}
+    if image.get("status") != "success":
+        return result
+    path = Path(image["png"])
+    if not path.is_absolute():
+        path = Path(result.get("project_root") or cwd or ".") / path
+    try:
+        png = path.read_bytes()
+        if hashlib.sha256(png).hexdigest() != image["png_sha256"]:
+            raise ValueError("The region map PNG changed before attachment; retry the inspect call.")
+    except (OSError, ValueError) as exc:
+        return {**result, "status": "error", "error_kind": "image_unavailable",
+                "image": {**image, "status": "failed", "message": str(exc)},
+                "suggestion": "Retry the inspect call; the region records and selectors above are still usable."}
+    attachment = ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii"))
+    return CallToolResult(content=[TextContent(type="text", text=json.dumps(result)), attachment],
+                          structuredContent=result)
+
+
 @mcp.tool()
 async def feedback(message: str | None = None, report: str | None = None,
                    local_only: bool = False, send: bool = False, diagnostics: bool = False,
@@ -395,7 +463,8 @@ def _with_images(result, media, *, cwd, image_root=None, keep_core=False, full_r
     def package(payload, attachments=()):
         # FastMCP pretty-prints bare dicts. Budgeted text must use the same
         # serialization we measured, even when no image blocks are attached.
-        if attachments or payload.get("delivery", {}).get("scope") == "complete_response":
+        if (attachments or payload.get("delivery", {}).get("scope") == "complete_response"
+                or payload.get("delivery", {}).get("scope") == "geometry_search"):
             return CallToolResult(content=[TextContent(type="text", text=json.dumps(payload)), *attachments],
                                   structuredContent=payload)
         return payload
@@ -424,6 +493,8 @@ def _with_images(result, media, *, cwd, image_root=None, keep_core=False, full_r
         with cache_lease(paths[0].parent.parent, layout=layout, protect=paths) as cache:
             cache.validate(paths, declared)
             for path, item in zip(paths, media):
+                if result.get("operation") == "geometry_search":
+                    cache.validate([path], item["retention"])
                 png = path.read_bytes()
                 if hashlib.sha256(png).hexdigest() != item["sha256"]:
                     raise ValueError("Image changed before attachment; retry the image request.")
@@ -431,6 +502,18 @@ def _with_images(result, media, *, cwd, image_root=None, keep_core=False, full_r
                     raise ValueError("Inspection image is not a PNG; retry the image request.")
                 attachments.append(ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii")))
     except (OSError, ValueError) as exc:
+        if result.get("operation") == "geometry_search":
+            from agentcad.inspection_delivery import estimate, RESERVE
+            result = {**result, "media": [], "image_delivery": {
+                "status": "failed", "attached": 0, "requested": len(media), "message": str(exc)[:160]}}
+            audit = result["delivery"]
+            audit.update(images_returned=0, images_omitted=len(media), estimated_image_tokens=0,
+                         image_omission_reason="image_delivery_failed")
+            for _ in range(4):
+                audit["estimated_text_tokens"] = estimate(result)
+            limit = audit["limits"]["text_tokens"]
+            audit["budget_satisfied"] = limit is None or audit["estimated_text_tokens"] + RESERVE <= limit
+            return package(result)
         if keep_core and result.get("core", {}).get("status") == "success":
             action = ["agentcad", "inspect", result["outputs"]["step"], "--report"]
             if full_response:
@@ -636,6 +719,12 @@ def run(
     Check delivery_readiness before handing off the STEP: command success can
     include incomplete geometry validation. ready requires every deliverable
     gate to pass; it does not establish task intent or edit preservation.
+
+    show_regions(sketch_regions(...)) in the script adds labeled region map
+    PNGs under `regions`; a script with only show_regions() is a sketch-only
+    run (sketch_only: true, no STEP, current unchanged). Read a saved map
+    later with inspect(file=<regions.<map>.json>, entity_id="region_vN_MAP_I",
+    image=True): no rerun, no new version.
 
     Args:
         script: Path to the Python CAD script.
@@ -941,6 +1030,13 @@ def inspect(
     full_response: bool = False,
     experimental_inspect: bool = False,
     delivery_dir: str | None = None,
+    experimental_geometry_search: bool = False,
+    query: dict[str, Any] | None = None,
+    search_snapshot: str | None = None,
+    cursor: str | None = None,
+    search_id: str | None = None,
+    page_size: int = 10,
+    search_images: int = 10,
 ) -> Any:
     """Inspect topology of a STEP file (solids, shells, faces, edges, validity).
 
@@ -949,6 +1045,13 @@ def inspect(
     MCP Apps-capable clients display attached images in the tool's viewer;
     do not replace it with Markdown image/file links. Existing report image
     budgets still apply. A successful tool call does not prove human display.
+    Exact search requires experimental_geometry_search=true on every call.
+    query={"kind":"face","where":{"surface_type":"plane"}} starts a search;
+    returned page.next and candidate_manifest.retrieve actions pin its results.
+    See agentcad docs inspect and docs/geometry-search.md for filter schemas.
+    search_images=0 omits images; page_size defaults to 10 (maximum 100).
+    search_snapshot replays the first page; cursor continues it; search_id
+    retrieves one match from that snapshot. Retained pages do no CAD work.
 
     Args:
         file: Path to the STEP file.
@@ -959,8 +1062,10 @@ def inspect(
         summary: Include compact face/edge clusters.
         limit: Optional maximum records per ID list and IDs per summary cluster.
         no_limit: Return complete ID lists. Can be very large.
-        entity_id: Retrieve one typed ID from an imported or run-generated baseline's geometry manifest.
-        image: Return a labeled four-view PNG attachment plus its JSON record.
+        entity_id: Retrieve one typed ID from an imported or run-generated baseline's geometry manifest,
+            or one region (region_vN_MAP_I) when file is a saved regions/<map>.json from show_regions().
+        image: Return a labeled four-view PNG attachment plus its JSON record; for a region map,
+            the saved full map PNG (image.scope = full_map).
         isolate: Show only the selected entity; requires image and entity_id.
         report: Return nested inspection plus a whole-response delivery audit,
             defaulting to 2000 estimated text tokens, and ranked image samples.
@@ -1021,6 +1126,20 @@ def inspect(
                 'reason': 'invalid_workspace_delivery_mode',
                 'message': 'delivery_dir requires a direct image=True request. Deliver saved report/job/artifact PNGs with deliver_image and their SHA-256.'}
     args = ["inspect", file]
+    if experimental_geometry_search:
+        args.append("--experimental-geometry-search")
+    if query is not None:
+        args.extend(["--query", json.dumps(query)])
+    if search_snapshot is not None:
+        args.extend(["--search-snapshot", search_snapshot])
+    if cursor is not None:
+        args.extend(["--cursor", cursor])
+    if search_id is not None:
+        args.extend(["--search-id", search_id])
+    if page_size != 10:
+        args.extend(["--page-size", str(page_size)])
+    if search_images != 10:
+        args.extend(["--search-images", str(search_images)])
     if experimental_inspect:
         args.append("--experimental-inspect")
     if artifact is not None:
@@ -1071,8 +1190,12 @@ def inspect(
     append_options(args, dict(context_window=context_window, response_budget=response_budget,
                              response_text_budget=response_text_budget, image_budget=image_budget, vision_profile=vision_profile))
     result = _invoke(_build_args(args, build_dir), cwd=cwd)
+    if "region_map" in result:
+        return _with_region_map_image(result, cwd=cwd)
     report_payload = result.get("inspection", result)
     media = report_payload.get("media", []) if report else []
+    if result.get("operation") == "geometry_search":
+        media = result.get("media", [])
     if image and result.get("image", {}).get("status") == "success":
         media = [{"png": result["image"]["png"], "sha256": result["image"]["png_sha256"]}]
         if delivery_dir is not None:
