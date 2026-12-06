@@ -91,3 +91,11 @@ use `preview=False, diff=False, view=False` for a core-only headless build.
 Remove or disable this server in your client to disconnect it, then reload the
 client. There is no local login token to revoke. Stop the separate viewer or
 daemon with the CLI if they are running; project history remains on disk.
+
+## Deliver inspection and render images to the chat
+
+Source builds exposing `deliver_image` support a client-supplied `delivery_dir` on
+`inspect(image=True)` and `render`. See [workspace image delivery](../workspace-image-delivery.md)
+for explicit workspace arguments, retrying saved PNGs without CAD work, and the
+separate final-link and inline-display checks. This is not available in the
+0.8.2 package used in the setup example above.
