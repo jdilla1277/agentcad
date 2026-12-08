@@ -85,6 +85,8 @@ jobs:
             tests/test_render.py::test_linux_display_connection_failure_is_actionable \
             tests/test_render.py::test_linux_graphics_setup_restores_handler \
             tests/test_render.py::test_linux_bad_window_during_setup_survives_xlib \
+            tests/test_render.py::test_graphics_driver_restores_temporary_sync_setting \
+            tests/test_render.py::test_capture_rejects_failed_readback_or_save \
             tests/test_run.py::test_run_preview_failure_preserves_registered_core \
             tests/test_render.py::test_render_shape_produces_png \
             tests/test_render_cmd.py::test_render_defaults_to_800_by_600 \

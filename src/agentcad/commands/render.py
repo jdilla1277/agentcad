@@ -139,7 +139,7 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
     maybe_route_through_daemon(argv, no_daemon=no_daemon)
 
     from agentcad.render import (
-        RenderUnavailableError,
+        RenderCaptureError, RenderUnavailableError,
         render_shape,
         render_shape_custom,
     )
@@ -211,15 +211,18 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
                                     width=width, height=height, zoom=zoom,
                                     focus=focus_point, fit=fit, msaa=msaa, **render_options)
                 renders[key] = str(out_path)
-    except RenderUnavailableError as exc:
+    except (RenderUnavailableError, RenderCaptureError) as exc:
+        unavailable = isinstance(exc, RenderUnavailableError)
         click.echo(json.dumps({
             "command": "render",
             "status": "error",
-            "error_kind": "render_unavailable",
+            "error_kind": "render_unavailable" if unavailable else "render_failed",
             "message": str(exc),
             "suggestion": (
                 "Use an X11/XWayland desktop session, or prefix the command "
                 "with `xvfb-run -a` when running headlessly."
+                if unavailable else
+                "Check that the output directory is writable and try a smaller render size."
             ),
         }))
         sys.exit(1)

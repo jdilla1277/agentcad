@@ -440,10 +440,11 @@ def test_run_preview_failure_preserves_registered_core(
         observed["manifest"] = manifest
         raise RuntimeError("injected preview failure")
 
-    def fail_view(*_args, **_kwargs):
-        from agentcad.render import RenderUnavailableError
+    def fail_view(_shape, _view, path, **_kwargs):
+        from types import SimpleNamespace
+        from agentcad.render import _capture
 
-        raise RenderUnavailableError("injected GLX failure")
+        _capture(SimpleNamespace(ToPixMap=lambda *_args: False), path)
 
     monkeypatch.setattr(
         "agentcad.render.render_composite_4view",
@@ -463,7 +464,7 @@ def test_run_preview_failure_preserves_registered_core(
     assert parsed["artifacts"]["preview"]["status"] == "failed"
     assert "injected preview failure" in parsed["artifacts"]["preview"]["message"]
     assert parsed["artifacts"]["renders"]["status"] == "failed"
-    assert "injected GLX failure" in parsed["artifacts"]["renders"]["message"]
+    assert "Could not read pixels for iso.png" in parsed["artifacts"]["renders"]["message"]
     assert "renders" not in parsed
     assert "preview" not in parsed
     assert observed["meta"]["artifacts"]["preview"]["status"] == "pending"

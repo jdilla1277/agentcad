@@ -86,6 +86,26 @@ def test_linux_display_connection_failure_is_actionable(monkeypatch):
 
 
 @pytest.mark.parametrize("raises", [False, True])
+def test_graphics_driver_restores_temporary_sync_setting(monkeypatch, raises):
+    monkeypatch.delenv("CSF_GraphicSync", raising=False)
+
+    def create_driver(display):
+        assert os.environ["CSF_GraphicSync"] == "1"
+        if raises:
+            raise RuntimeError("graphics setup failed")
+        return display
+
+    monkeypatch.setattr(render_module, "OpenGl_GraphicDriver", create_driver)
+    display = object()
+    if raises:
+        with pytest.raises(RuntimeError, match="graphics setup failed"):
+            render_module._create_graphics_driver(display, sync_for_setup=True)
+    else:
+        assert render_module._create_graphics_driver(display, sync_for_setup=True) is display
+    assert "CSF_GraphicSync" not in os.environ
+
+
+@pytest.mark.parametrize("raises", [False, True])
 def test_linux_graphics_setup_restores_handler(monkeypatch, raises):
     @_X_ERROR_HANDLER
     def host_handler(display, event):
@@ -119,49 +139,79 @@ def test_linux_graphics_setup_restores_handler(monkeypatch, raises):
     not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"),
     reason="requires a Linux X11 display, such as Xvfb",
 )
-def test_linux_bad_window_during_setup_survives_xlib(tmp_path):
+@pytest.mark.parametrize("raises", [False, True])
+def test_linux_bad_window_during_setup_survives_xlib(tmp_path, raises):
     # A subprocess makes a regression in Xlib's fatal-error handling safe
     # to run. The invalid drawable exercises real X11 protocol error delivery.
     code = """
 import ctypes as c
+import sys
 from build123d import Box
 from agentcad import render
 
 x11 = c.CDLL("libX11.so.6")
-x11.XOpenDisplay.argtypes = [c.c_char_p]
-x11.XOpenDisplay.restype = c.c_void_p
-x11.XCloseDisplay.argtypes = [c.c_void_p]
-x11.XGetWindowAttributes.argtypes = [c.c_void_p, c.c_ulong, c.c_void_p]
-display = x11.XOpenDisplay(None)
-assert display, "XOpenDisplay failed"
+x11.XDestroyWindow.argtypes = [c.c_void_p, c.c_ulong]
+x11.XDestroyWindow.restype = c.c_int
+raises = sys.argv[1] == "raise"
+new_driver = render.OpenGl_GraphicDriver
+new_context = render.AIS_InteractiveContext
+driver = None
 
-def invalid_drawable(*args):
-    x11.XGetWindowAttributes(display, 0, c.create_string_buffer(1024))
-    raise RuntimeError("GLX rejected the drawable")
+def remember_driver(*args):
+    global driver
+    driver = new_driver(*args)
+    return driver
 
-create_window = render._create_render_window
-render._create_render_window = invalid_drawable
+def queue_bad_window(*args):
+    display = render._x11_display_pointer(driver)
+    assert display, "OCCT did not expose the GLX display"
+    # XDestroyWindow normally queues the request without waiting for a reply.
+    # Use the same display that OCCT used to create the window and GL context.
+    x11.XDestroyWindow(display, 0)
+    if raises:
+        raise RuntimeError("graphics setup failed after sending XDestroyWindow")
+    return new_context(*args)
+
+render.OpenGl_GraphicDriver = remember_driver
+render.AIS_InteractiveContext = queue_bad_window
 try:
     render.render_shape(Box(10, 10, 10).wrapped, "iso", "broken.png")
 except render.RenderUnavailableError as exc:
-    assert "X11 error 3 on request 3.0" in str(exc), str(exc)
-    assert "GLX rejected the drawable" in str(exc), str(exc)
+    assert "X11 error 3 on request 4.0" in str(exc), str(exc)
+    assert ("graphics setup failed after sending XDestroyWindow" in str(exc)) == raises
 else:
     raise AssertionError("expected an actionable graphics error")
 finally:
-    render._create_render_window = create_window
-    x11.XCloseDisplay(display)
+    render.OpenGl_GraphicDriver = new_driver
+    render.AIS_InteractiveContext = new_context
 
 render.render_shape(Box(10, 10, 10).wrapped, "iso", "healthy.png")
 """
     result = subprocess.run(
-        [sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,
+        [sys.executable, "-c", code, "raise" if raises else "return"],
+        cwd=tmp_path, capture_output=True, text=True,
         env={**os.environ, "PYTHONPATH": str(Path(render_module.__file__).resolve().parents[1])},
         timeout=45,
     )
     assert result.returncode == 0, result.stderr
     assert not (tmp_path / "broken.png").exists()
     assert (tmp_path / "healthy.png").stat().st_size > 0
+
+
+@pytest.mark.parametrize("readback_ok", [False, True])
+def test_capture_rejects_failed_readback_or_save(tmp_path, monkeypatch, readback_ok):
+    class FailingPixMap:
+        def Save(self, _path):
+            assert readback_ok, "must not save when pixel readback fails"
+            return False
+
+    view = types.SimpleNamespace(ToPixMap=lambda *_args: readback_ok)
+    monkeypatch.setattr(render_module, "Image_AlienPixMap", FailingPixMap)
+    path = tmp_path / "preview.png"
+    message = "Could not save PNG" if readback_ok else "Could not read pixels"
+    with pytest.raises(render_module.RenderCaptureError, match=message):
+        render_module._capture(view, path)
+    assert not path.exists()
 
 
 def test_render_shape_produces_png(tmp_path):

@@ -1,5 +1,6 @@
 import ctypes
 import math
+import os
 import sys
 import threading
 from dataclasses import dataclass
@@ -47,6 +48,10 @@ VIEWS = {
 
 class RenderUnavailableError(RuntimeError):
     """Raised when the platform graphics backend cannot initialize."""
+
+
+class RenderCaptureError(RuntimeError):
+    """Raised when the graphics backend cannot produce the requested PNG."""
 
 
 def _linux_render_unavailable_error(exc):
@@ -130,6 +135,41 @@ def _guard_linux_graphics_setup(setup):
     return guarded
 
 
+def _create_graphics_driver(display_connection, sync_for_setup):
+    if not sync_for_setup:
+        return OpenGl_GraphicDriver(display_connection)
+    # OCCT calls XSynchronize on its own display in this constructor.
+    # Keep setup requests synchronous even if a later setup step raises.
+    os.environ["CSF_GraphicSync"] = "1"
+    try:
+        return OpenGl_GraphicDriver(display_connection)
+    finally:
+        del os.environ["CSF_GraphicSync"]
+
+
+def _x11_display_pointer(driver):
+    context = driver.GetSharedContext()
+    capsule = context.GetDisplay() if context is not None else None
+    if capsule is None:
+        return None
+    get_pointer = ctypes.pythonapi.PyCapsule_GetPointer
+    get_pointer.argtypes = [ctypes.py_object, ctypes.c_char_p]
+    get_pointer.restype = ctypes.c_void_p
+    return get_pointer(capsule, None)
+
+
+def _finish_synchronous_setup(driver):
+    display = _x11_display_pointer(driver)
+    if display is not None:
+        x11 = ctypes.CDLL("libX11.so.6")
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XSync.restype = ctypes.c_int
+        x11.XSynchronize.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XSynchronize.restype = ctypes.c_void_p
+        x11.XSync(display, 0)
+        x11.XSynchronize(display, 0)
+
+
 def _create_render_window(display_connection, width, height):
     """Create the platform window backing an otherwise offscreen render.
 
@@ -171,9 +211,12 @@ def _setup_render(
     depth_prepass=False,
 ):
     """Set up offscreen rendering pipeline, returning (view, context)."""
+    sync_for_setup = sys.platform.startswith("linux") and not (
+        "CSF_GraphicSync" in os.environ or "CALL_SYNCHRO_X" in os.environ
+    )
     try:
         display_connection = Aspect_DisplayConnection()
-        driver = OpenGl_GraphicDriver(display_connection)
+        driver = _create_graphics_driver(display_connection, sync_for_setup)
     except Exception as exc:
         if sys.platform.startswith("linux"):
             raise _linux_render_unavailable_error(exc) from exc
@@ -290,6 +333,8 @@ def _setup_render(
                 overlay.SetZLayer(Graphic3d_ZLayerId_Topmost)
                 context.Display(overlay, 1 if len(points) == 1 else 0, -1, False)
         context.UpdateCurrentViewer()
+    if sync_for_setup:
+        _finish_synchronous_setup(driver)
     return view, context
 
 
@@ -302,8 +347,10 @@ def _capture(view, output_path, width=800, height=600, msaa=0):
     # resolution and downsample so antialiasing is effective on those drivers.
     capture_scale = 2 if msaa else 1
     pixmap = Image_AlienPixMap()
-    view.ToPixMap(pixmap, width * capture_scale, height * capture_scale)
-    pixmap.Save(TCollection_AsciiString(str(output_path)))
+    if not view.ToPixMap(pixmap, width * capture_scale, height * capture_scale):
+        raise RenderCaptureError(f"Could not read pixels for {output_path.name}.")
+    if not pixmap.Save(TCollection_AsciiString(str(output_path))):
+        raise RenderCaptureError(f"Could not save PNG to {output_path}.")
     if capture_scale > 1:
         from PIL import Image
 
