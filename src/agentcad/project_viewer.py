@@ -11,9 +11,11 @@ from http.client import HTTPException
 import hmac
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,7 +23,8 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from agentcad.versioning import atomic_write_json
 
-PROTOCOL = 4
+PROTOCOL = 5
+_VIEW_ID_RE = re.compile(r"[a-zA-Z0-9_-]{1,80}\Z")
 
 
 class ViewerUnavailable(RuntimeError):
@@ -236,10 +239,175 @@ def stop_service():
         raise ViewerUnavailable("Viewer is still stopping; retry status shortly.")
 
 
+def _write_view_bytes(target: Path, data: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, target)
+    except BaseException:
+        Path(temp_name).unlink(missing_ok=True)
+        raise
+
+
+def live_project_url(
+    root: Path,
+    *,
+    view_id: str | None = None,
+    revision_id: str | None = None,
+    create_config: bool = False,
+) -> str | None:
+    """Return the saved loopback project URL if a port has been configured."""
+    config_path = runtime_dir(create=create_config) / "config.json"
+    config = configuration() if create_config else read_json(config_path)
+    if not config or not config.get("port"):
+        return None
+    token = hmac.new(
+        config["secret"].encode(),
+        str(Path(root).resolve()).encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    url = f"http://127.0.0.1:{config['port']}/projects/{token}/"
+    if view_id:
+        url += f"?view={view_id}"
+    elif revision_id:
+        url += f"?revision={revision_id}"
+    return url
+
+
+def publish_view(
+    root: Path,
+    html_path: Path,
+    *,
+    label: str,
+    kind: str = "view",
+    view_id: str | None = None,
+    metadata: dict | None = None,
+) -> dict:
+    """Publish a canonical view HTML under ``<root>/.agentcad/views/``."""
+    root = Path(root).resolve()
+    source = Path(html_path).resolve()
+    if not source.is_file():
+        raise ViewerUnavailable("Viewer HTML file does not exist.")
+    data = source.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    resolved_id = view_id or f"v_{digest[:16]}"
+    if not _VIEW_ID_RE.fullmatch(resolved_id):
+        raise ViewerUnavailable(f"Invalid canonical view id: {resolved_id}")
+
+    state_dir = root / ".agentcad"
+    views_dir = state_dir / "views"
+    for directory in (root, state_dir, views_dir):
+        if directory.exists() and directory.resolve() != directory:
+            raise ViewerUnavailable("Viewer state path changed.")
+    target = views_dir / f"{resolved_id}.html"
+    if target.exists() and target.resolve() != target:
+        raise ViewerUnavailable("Viewer artifact path changed.")
+    if not target.exists() or hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+        _write_view_bytes(target, data)
+
+    token = project_token(root)
+    item = {
+        "view_id": resolved_id,
+        "kind": kind,
+        "label": label,
+        "artifact": f"views/{resolved_id}/viewer.html",
+        "html": f".agentcad/views/{resolved_id}.html",
+        "sha256": digest,
+        **(metadata or {}),
+    }
+    with locked():
+        record = read_json(project_record(token), {"root": str(root), "versions": {}})
+        record.setdefault("views", {})[resolved_id] = item
+        record["last_view"] = item
+        atomic_write_json(project_record(token), record)
+    return item
+
+
+def open_view(
+    root: Path,
+    view_id: str,
+    open_browser,
+    *,
+    launch_browser: bool = True,
+) -> dict:
+    """Open a registered canonical view in the live loopback project viewer."""
+    root = Path(root).resolve()
+    token = project_token(root)
+    record = read_json(project_record(token), {})
+    item = (record.get("views") or {}).get(view_id)
+    if not item:
+        raise ViewerUnavailable(f"Unknown canonical view '{view_id}'.")
+    config = ensure_service()
+    url = f"http://127.0.0.1:{config['port']}/projects/{token}/?view={view_id}"
+    direct_url = (
+        f"http://127.0.0.1:{config['port']}/projects/{token}/{item['artifact']}"
+    )
+    opened = False
+    if launch_browser:
+        opened = open_browser(url) is not False
+    return {
+        "url": url,
+        "canonical_url": url,
+        "direct_url": direct_url,
+        "view_id": view_id,
+        "kind": item.get("kind", "view"),
+        "label": item.get("label"),
+        "comments_enabled": True,
+        "opened": opened,
+        "reused": False,
+    }
+
+
+def handoff_view(
+    root: Path,
+    html_path: Path,
+    *,
+    label: str,
+    kind: str = "view",
+    view_id: str | None = None,
+    metadata: dict | None = None,
+    open_browser: bool = True,
+) -> dict:
+    """Best-effort canonical publish + live HTTP handoff for view/diff/parts."""
+    from agentcad.commands.view import _open_browser
+
+    try:
+        item = publish_view(
+            root,
+            html_path,
+            label=label,
+            kind=kind,
+            view_id=view_id,
+            metadata=metadata,
+        )
+        return open_view(
+            root,
+            item["view_id"],
+            _open_browser,
+            launch_browser=open_browser,
+        )
+    except Exception as exc:
+        return {
+            "status": "unavailable",
+            "opened": False,
+            "reused": False,
+            "comments_enabled": False,
+            "message": f"Project viewer unavailable: {exc}",
+        }
+
+
 def open_project(root: Path, open_browser):
     token = project_token(Path(root))
     record = read_json(project_record(token), {})
-    if not record.get("latest") and not record.get("experimental_changes"):
+    if (
+        not record.get("latest")
+        and not record.get("experimental_changes")
+        and not record.get("views")
+    ):
         raise ViewerUnavailable("No completed project viewer. Run a build with viewing enabled first.")
     config = ensure_service()
     claim = request(config, "open", {"project": token})
@@ -251,8 +419,8 @@ def open_project(root: Path, open_browser):
         finally:
             if not opened:
                 request(config, "release", {"project": token})
-    return {"url": url, "latest_version": claim["version"],
-            "opened": opened, "reused": claim["reused"]}
+    return {"url": url, "canonical_url": url, "latest_version": claim["version"],
+            "comments_enabled": True, "opened": opened, "reused": claim["reused"]}
 
 
 def handoff(root: Path, version_dir: Path, *, open_view: bool):

@@ -1,6 +1,7 @@
 """Loopback-only viewer process. Run via project_viewer.ensure_service()."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -116,7 +117,8 @@ class Handler(BaseHTTPRequestHandler):
                     from agentcad.commands.feedback import _resolve_feedback_url
                     self.reply(200, sharing_policy(root, _resolve_feedback_url()))
             elif route == "state":
-                client = parse_qs(urlsplit(self.path).query).get("client", [""])[0]
+                query = parse_qs(urlsplit(self.path).query)
+                client = query.get("client", [""])[0]
                 if re.fullmatch(r"[a-zA-Z0-9-]{1,64}", client):
                     with self.server.guard:
                         now = time.time()
@@ -125,8 +127,25 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.clients[token] = {key: seen for key, seen in clients.items() if now - seen < 90}
                         self.server.claims.pop(token, None)
                         self.server.persist_clients()
-                result = {"latest": record.get("latest"), "attempt": record.get("attempt")}
-                revision = parse_qs(urlsplit(self.path).query).get("revision", [None])[0]
+                view_id = query.get("view", [None])[0]
+                if view_id is not None:
+                    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", view_id):
+                        self.reply(400, {"error": "Invalid canonical view id"})
+                        return
+                    view_item = (record.get("views") or {}).get(view_id)
+                    if view_item is None:
+                        self.reply(404, {"error": "Unknown viewer"})
+                        return
+                    self.reply(200, {
+                        "latest": view_item,
+                        "pinned_view": view_item,
+                        "latest_build": record.get("latest"),
+                        "attempt": record.get("attempt"),
+                    })
+                    return
+                latest_item = record.get("latest") or record.get("last_view")
+                result = {"latest": latest_item, "attempt": record.get("attempt")}
+                revision = query.get("revision", [None])[0]
                 if record.get("experimental_changes") or (revision and record.get("working_snapshots")):
                     from agentcad.working_viewer import state
                     if revision is not None and not re.fullmatch(r"r_[a-f0-9]{32}", revision):
@@ -140,6 +159,29 @@ class Handler(BaseHTTPRequestHandler):
             elif route in record.get("revision_artifacts", {}):
                 from agentcad.working_viewer import artifact
                 self.reply(200, artifact(record["root"], record["revision_artifacts"][route]), "text/html; charset=utf-8")
+            elif (view_match := re.fullmatch(r"views/([a-zA-Z0-9_-]{1,80})/viewer\.html", route)):
+                view_item = (record.get("views") or {}).get(view_match[1])
+                if view_item is None:
+                    self.reply(404, {"error": "Unknown viewer"})
+                    return
+                root = Path(record["root"])
+                state_dir = root / ".agentcad"
+                views_dir = state_dir / "views"
+                file = root / view_item["html"]
+                if (
+                    root.resolve() != root
+                    or state_dir.resolve() != state_dir
+                    or views_dir.resolve() != views_dir
+                    or file.resolve() != file
+                    or not file.resolve().is_relative_to(views_dir.resolve())
+                ):
+                    self.reply(403, {"error": "Viewer path changed"})
+                    return
+                data = file.read_bytes()
+                if hashlib.sha256(data).hexdigest() != view_item["sha256"]:
+                    self.reply(503, {"error": "Viewer artifact changed; reopen the view"})
+                    return
+                self.reply(200, data, "text/html; charset=utf-8")
             else:
                 artifact = re.fullmatch(r"artifacts/(\d+)/viewer.html", route)
                 source = record.get("versions", {}).get(artifact[1]) if artifact else None
@@ -194,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
             if not re.fullmatch(r"[a-f0-9]{64}", token):
                 raise ValueError()
             record = live.read_json(live.project_record(token), {})
-            if not record.get("latest") and not record.get("experimental_changes"):
+            if not record.get("latest") and not record.get("experimental_changes") and not record.get("views"):
                 self.reply(404, {"error": "Unknown project"})
                 return
             with self.server.guard:

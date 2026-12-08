@@ -1,0 +1,220 @@
+"""Unit and CLI tests for the canonical live viewer, auto-init, and retained-revision comments (#290, #328)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, Request, build_opener
+
+import pytest
+from build123d import Box, export_step
+
+from agentcad import project_viewer as live
+from agentcad.cli import cli
+from agentcad.reviews import create_comment, list_comments
+
+
+def _make_step(path: Path, size=(20, 15, 10)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    export_step(Box(*size), str(path))
+    return path
+
+
+def _http_get(url: str, headers: dict | None = None):
+    req = Request(url, headers=headers or {})
+    return build_opener(ProxyHandler({})).open(req, timeout=5)
+
+
+def test_view_auto_initializes_once_and_routes_through_live_http(runner, isolated_dir, monkeypatch):
+    """Viewing a loose STEP outside an initialized project bootstraps once and serves live HTTP."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    step = _make_step(isolated_dir / "references" / "holder.step")
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+
+    try:
+        # Bad input must NOT auto-initialize the directory.
+        bad = runner.invoke(cli, ["view", "missing.step"])
+        assert bad.exit_code == 1
+        assert not (isolated_dir / "agentcad.json").exists()
+
+        # First valid view auto-initializes the project and opens canonical HTTP URL.
+        first = runner.invoke(cli, ["view", str(step)])
+        assert first.exit_code == 0, first.output
+        data = json.loads(first.stdout)
+        assert data["project_initialized"] is True
+        assert (isolated_dir / "agentcad.json").is_file()
+        assert data["url"].startswith("http://127.0.0.1:")
+        assert "?view=" in data["url"]
+        assert data["snapshot_url"].startswith("file://")
+        assert data["project_viewer"]["comments_enabled"] is True
+        assert data["viewer_capabilities"]["canonical"] is True
+        assert data["viewer_capabilities"]["comments_enabled"] is True
+        assert opened[-1] == data["url"]
+
+        # Direct HTTP view artifact is served and carries live_url for offline fallback.
+        direct_url = data["project_viewer"]["direct_url"]
+        with _http_get(direct_url) as resp:
+            assert resp.status == 200
+            html = resp.read().decode("utf-8")
+        assert "offline-snapshot-banner" in html
+        assert "http://127.0.0.1:" in html
+
+        # Second view reuses the existing initialized project without re-initializing.
+        second = runner.invoke(cli, ["view", str(step)])
+        assert second.exit_code == 0, second.output
+        data2 = json.loads(second.stdout)
+        assert "project_initialized" not in data2
+        assert data2["url"].startswith("http://127.0.0.1:")
+    finally:
+        live.stop_service()
+
+
+def test_view_on_recorded_version_enriches_parts_and_preview(runner, isolated_dir, monkeypatch):
+    """`agentcad view v1/output.step` must not strip recorded parts or context."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    try:
+        assert runner.invoke(cli, ["init", "--name", "parts-enrich", "--no-agent-setup"]).exit_code == 0
+        (isolated_dir / "model.py").write_text(
+            'show_object(Box(30, 20, 5), id="base", name="Base")\n'
+            'show_object(Pos(0, 0, 5) * Box(10, 10, 6), id="lid", name="Lid")\n'
+        )
+        run_res = runner.invoke(cli, ["run", "model.py", "--label", "assy", "--no-preview", "--no-diff", "--no-view", "--no-daemon"])
+        assert run_res.exit_code == 0, run_res.output
+        step_path = json.loads(run_res.stdout)["outputs"]["step"]
+
+        view_res = runner.invoke(cli, ["view", step_path])
+        assert view_res.exit_code == 0, view_res.output
+        payload = json.loads(view_res.stdout)
+        assert payload["url"].startswith("http://127.0.0.1:")
+        assert payload["viewer_capabilities"]["comments_enabled"] is True
+        assert "parts" in payload["viewer_capabilities"]["available_modes"]
+        assert payload["context"]["version"] == 1
+        with _http_get(payload["project_viewer"]["direct_url"]) as resp:
+            html = resp.read().decode("utf-8")
+        assert '"id": "lid"' in html
+        assert '"id": "base"' in html
+    finally:
+        live.stop_service()
+
+
+def test_canonical_view_route_rejects_tampered_bytes_and_bad_tokens(runner, isolated_dir, monkeypatch):
+    """Canonical /views/<id>/viewer.html enforces integrity and token authorization."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    step = _make_step(isolated_dir / "part.step")
+    try:
+        res = runner.invoke(cli, ["view", str(step)])
+        assert res.exit_code == 0, res.output
+        data = json.loads(res.stdout)
+        direct_url = data["project_viewer"]["direct_url"]
+        view_id = data["project_viewer"]["view_id"]
+
+        # Tampering with the stored view HTML triggers 503 integrity failure.
+        stored = isolated_dir / ".agentcad" / "views" / f"{view_id}.html"
+        stored.write_text("tampered", encoding="utf-8")
+        with pytest.raises(HTTPError) as exc:
+            _http_get(direct_url)
+        assert exc.value.code == 503
+
+        # Review endpoint still rejects missing/invalid review capability token.
+        token = live.project_token(isolated_dir)
+        port = live.service_status()["port"]
+        with pytest.raises(HTTPError) as exc:
+            _http_get(
+                f"http://127.0.0.1:{port}/projects/{token}/review/comments",
+                headers={"X-AgentCAD-Review-Token": "0" * 64},
+            )
+        assert exc.value.code == 403
+    finally:
+        live.stop_service()
+
+
+def test_reviews_validate_and_persist_retained_revision_identity(runner, isolated_dir):
+    """Reviews persist exact source_revision/source_receipt_sha256 and support retained revisions."""
+    assert runner.invoke(cli, ["init", "--name", "rev-comments", "--no-agent-setup"]).exit_code == 0
+    rev_id = "r_" + "a" * 32
+    receipt_sha = "b" * 64
+    comment = create_comment(
+        isolated_dir,
+        {
+            "text": "Check underside clearance",
+            "source_version": None,
+            "source_revision": rev_id,
+            "source_receipt_sha256": receipt_sha,
+            "source_label": "lid-v2",
+            "target": {"model": "a", "scope": "current", "source_model": "a", "part_id": None},
+            "anchor": {"kind": "surface", "point_mm": [1.0, 2.0, 3.0], "normal": [0.0, 0.0, 1.0]},
+            "view": {"mode": "spec"},
+        },
+        status="open",
+    )
+    assert comment["source_revision"] == rev_id
+    assert comment["source_receipt_sha256"] == receipt_sha
+    assert list_comments(isolated_dir)[0]["source_revision"] == rev_id
+
+    # Invalid revision/hash formats are rejected.
+    with pytest.raises(ValueError, match="source_revision"):
+        create_comment(
+            isolated_dir,
+            {
+                "text": "bad rev",
+                "source_revision": "not-a-revision",
+                "anchor": {"kind": "view", "screen": [0.5, 0.5]},
+            },
+        )
+    with pytest.raises(ValueError, match="source_receipt_sha256"):
+        create_comment(
+            isolated_dir,
+            {
+                "text": "bad hash",
+                "source_receipt_sha256": "xyz",
+                "anchor": {"kind": "view", "screen": [0.5, 0.5]},
+            },
+        )
+
+
+def test_retained_revision_view_returns_canonical_url_and_review_context(runner, isolated_dir, monkeypatch):
+    """`agentcad view r_<id> --experimental-changes` returns canonical HTTP url and viewer_context."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    try:
+        assert runner.invoke(cli, ["init", "--name", "exp-view", "--no-agent-setup"]).exit_code == 0
+        (isolated_dir / "model.py").write_text('show_object(Box(30, 20, 8), id="lid")\n')
+        staged = runner.invoke(
+            cli,
+            ["run", "model.py", "--label", "domed-lid", "--stage", "--experimental-changes", "--no-preview", "--no-diff", "--no-view", "--no-daemon"],
+        )
+        assert staged.exit_code == 0, staged.output
+        revision_id = json.loads(staged.stdout)["change"]["revision_id"]
+
+        viewed = runner.invoke(cli, ["view", revision_id, "--experimental-changes"])
+        assert viewed.exit_code == 0, viewed.output
+        payload = json.loads(viewed.stdout)
+        assert payload["url"].startswith("http://127.0.0.1:")
+        assert f"?revision={revision_id}" in payload["url"]
+        assert payload["snapshot_url"].startswith("file://")
+        assert payload["viewer_capabilities"]["comments_enabled"] is True
+
+        # Embedded viewer HTML has exact revision_id in VIEWER_CONTEXT.
+        html = Path(payload["snapshot"]).read_text(encoding="utf-8")
+        assert f'"revision_id": "{revision_id}"' in html
+
+        # Agent can mark a comment addressed with a retained revision ID too.
+        comment = create_comment(
+            isolated_dir,
+            {
+                "text": "Make wall 3mm",
+                "source_revision": revision_id,
+                "source_label": "domed-lid",
+                "anchor": {"kind": "view", "screen": [0.5, 0.5]},
+            },
+            status="open",
+        )
+        addressed = runner.invoke(
+            cli,
+            ["review", "mark-addressed", comment["id"], "--version", revision_id, "--message", "Updated wall"],
+        )
+        assert addressed.exit_code == 0, addressed.output
+        assert json.loads(addressed.stdout)["comment"]["addressed_in"] == revision_id
+    finally:
+        live.stop_service()

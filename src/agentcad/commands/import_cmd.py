@@ -844,15 +844,20 @@ def _import_impl(file, label, init_flag, open_view, auto_diff, runtime,
         cand = get_project().version_dir(prev) / "output.glb"
         if cand.exists():
             prev_glb = cand
-    lifecycle.meta["viewer_context"] = {
-        "version": version_num, "label": label,
-        "models": {
+    from agentcad.canonical_viewer import build_viewer_context, viewer_capabilities
+
+    lifecycle.meta["viewer_context"] = build_viewer_context(
+        root=get_project().build_root,
+        label=label,
+        kind="version",
+        version=version_num,
+        models={
             "a": {"version": prev["version"], "label": prev["label"]} if prev_glb else {
                 "version": version_num, "label": label,
             },
             **({"b": {"version": version_num, "label": label}} if prev_glb else {}),
         },
-    }
+    )
     viewer_path = version_dir / "viewer.html"
     viewer_ok = False
     if glb_ok:
@@ -939,6 +944,11 @@ def _import_impl(file, label, init_flag, open_view, auto_diff, runtime,
     response["viewer_opened"] = viewer_opened
     if project_viewer:
         response["project_viewer"] = project_viewer
+        response["viewer_capabilities"] = viewer_capabilities(
+            project_viewer,
+            has_b=bool(prev_glb),
+            has_agent_view=bool(preview_ok or diff_meta),
+        )
         if project_viewer.get("url"):
             response["hint"] = f"Live project: {project_viewer['url']} — updates automatically. Version snapshot: {response['viewer']}."
     if scaffold_written:
@@ -947,7 +957,7 @@ def _import_impl(file, label, init_flag, open_view, auto_diff, runtime,
         f"agentcad docs editing{root_arg} — read the imported-Part contract, then modify and run edit.py",
         f"agentcad measure {step_argument}{root_arg} — check dimensions before editing",
     ] if scaffold_written else [
-        f"agentcad view {step_argument}{root_arg} — open in browser to inspect or share with humans",
+        f"agentcad viewer open{root_arg} — open or reuse the canonical live viewer with comments",
         f"agentcad measure {step_argument}{root_arg} — check dimensions before editing",
     ]
     if manifest_ok:

@@ -68,9 +68,11 @@ def viewer(action, revision):
         elif action == "stop":
             result = live.stop_service()
         else:
+            from agentcad.canonical_viewer import viewer_capabilities
             from agentcad.commands.view import _open_browser
 
             result = live.open_project(get_project().build_root, _open_browser)
+            result["viewer_capabilities"] = viewer_capabilities(result)
         if experimental and action != "stop":
             record = (
                 live.read_json(live.project_record(live.project_token(root)), {})

@@ -305,12 +305,12 @@ def view_parts(
     note,
     open_browser,
 ):
-    """Generate a temporary part review viewer for agents and humans.
+    """Open a focused part review handoff in the canonical live viewer.
 
-    REF accepts the same forms as `parts list`. The generated HTML embeds the
-    version's viewer GLB plus an initial review state for hide/isolate/ghost/focus.
-    Human changes inside the browser are not persisted; agents can generate a
-    new viewer whenever a different inspection setup is useful.
+    REF accepts the same forms as `parts list`. Publishes the version's viewer
+    GLB plus an initial hide/isolate/ghost/focus state to the live loopback
+    viewer with persistent review comments enabled. Part visibility changes in
+    the browser are temporary; submitted review comments are saved.
     """
     get_project().preflight()
     manifest = load_manifest(command="parts")
@@ -405,9 +405,16 @@ def view_parts(
         "ghost_rest": ghost_rest,
     }
 
+    from agentcad import project_viewer as live
+    from agentcad.canonical_viewer import (
+        build_viewer_context,
+        viewer_capabilities,
+        viewer_handoff_context,
+    )
     from agentcad.commands.view import _open_browser, _render_unified
 
-    version_dir = get_project().version_dir(version_entry)
+    layout = get_project()
+    version_dir = layout.version_dir(version_entry)
     name_parts = ["parts_review"]
     if review_label:
         name_parts.append(review_label)
@@ -425,41 +432,62 @@ def view_parts(
         if ghost_rest:
             name_parts.append("ghost")
     html_path = version_dir / f"{_slugify_review_name(name_parts)}.html"
+    version_num = meta.get("version", version_entry.get("version"))
     version_label = meta.get("label", version_entry.get("label"))
     viewer_label = f"{version_label} · {review_label}" if review_label else f"{version_label} parts"
+    preview_png = _existing_file(version_dir / "preview.png")
+    diff_side_png = _existing_file(version_dir / "diff_side.png")
+    diff_overlay_png = _existing_file(version_dir / "diff_overlay.png")
+    diff_volume_png = _existing_file(version_dir / "diff_volume.png")
     _render_unified(
         html_path,
         glb_a=glb_path,
         label_a=viewer_label,
         default_mode="single-a",
-        preview_png=_existing_file(version_dir / "preview.png"),
-        diff_side_png=_existing_file(version_dir / "diff_side.png"),
-        diff_overlay_png=_existing_file(version_dir / "diff_overlay.png"),
-        diff_volume_png=_existing_file(version_dir / "diff_volume.png"),
+        preview_png=preview_png,
+        diff_side_png=diff_side_png,
+        diff_overlay_png=diff_overlay_png,
+        diff_volume_png=diff_volume_png,
         parts=parts,
         groups=groups,
         part_review=review_state,
-        viewer_context={
-            "version": meta.get("version", version_entry.get("version")),
-            "label": version_label,
-            "models": {"a": {
-                "version": meta.get("version", version_entry.get("version")),
-                "label": version_label,
-            }},
-        },
+        viewer_context=build_viewer_context(
+            root=layout.build_root,
+            label=version_label,
+            kind="parts_view",
+            version=version_num,
+            models={"a": {"version": version_num, "label": version_label}},
+        ),
     )
 
-    url = html_path.as_uri()
-    if open_browser:
+    snapshot_url = html_path.as_uri()
+    project_viewer = live.handoff_view(
+        layout.build_root,
+        html_path,
+        label=viewer_label,
+        kind="parts_view",
+        metadata={"version": version_num, "version_label": version_label},
+        open_browser=open_browser,
+    )
+    canonical_url = project_viewer.get("url")
+    url = canonical_url or snapshot_url
+    if open_browser and not canonical_url:
         _open_browser(url)
 
-    rel_html = get_project().response_path(html_path)
+    rel_html = layout.response_path(html_path)
     handoff_label = review_label or "part review"
-    handoff_message = (
-        f"Open this temporary {handoff_label} viewer to inspect "
-        f"{version_label}. Browser changes are not saved. "
-        "Use agentcad viewer open for persistent comments."
-    )
+    if canonical_url:
+        handoff_message = (
+            f"Open this live {handoff_label} viewer to inspect "
+            f"{version_label} and leave persistent comments. "
+            "Part visibility is temporary; submitted review comments are saved."
+        )
+    else:
+        handoff_message = (
+            f"Open this temporary {handoff_label} snapshot to inspect "
+            f"{version_label}. Browser changes are not saved. "
+            "Run `agentcad viewer open` for persistent comments."
+        )
     response = {
         "command": "parts view",
         "status": "success",
@@ -469,6 +497,23 @@ def view_parts(
         "lifecycle": "temporary",
         "review_viewer": rel_html,
         "url": url,
+        "snapshot_url": snapshot_url,
+        "project_viewer": project_viewer,
+        "viewer_capabilities": viewer_capabilities(
+            project_viewer,
+            has_parts=bool(parts),
+            has_agent_view=True,
+        ),
+        "context": viewer_handoff_context(
+            layout,
+            version=version_num,
+            label=version_label,
+            selected_ids=list(dict.fromkeys(
+                item
+                for item in (selected, *isolate_ids)
+                if item
+            )),
+        ),
         "part_review": review_state,
         "handoff": {
             "kind": "temporary_part_review",
@@ -476,6 +521,7 @@ def view_parts(
             "note": note,
             "viewer": rel_html,
             "url": url,
+            "snapshot_url": snapshot_url,
             "message": handoff_message,
             "temporary": True,
             "persisted": False,

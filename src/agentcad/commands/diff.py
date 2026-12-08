@@ -516,8 +516,40 @@ def _add_visual_response(
             "Loaded inputs did not include B-rep shapes.",
         )
 
+    from agentcad import project_viewer as live
+    from agentcad.canonical_viewer import (
+        build_viewer_context,
+        resolve_recorded_version_assets,
+        viewer_capabilities,
+    )
+
+    layout = get_project()
+    recorded_a = resolve_recorded_version_assets(layout, step_a)
+    recorded_b = resolve_recorded_version_assets(layout, step_b)
+    label_a = recorded_a["label"] if recorded_a and recorded_a.get("label") else None
+    label_b = recorded_b["label"] if recorded_b and recorded_b.get("label") else None
+    diff_label = f"{label_a or glb_a.name} vs {label_b or glb_b.name}"
+    diff_context = build_viewer_context(
+        root=layout.build_root,
+        label=diff_label,
+        kind="diff",
+        version=recorded_b["version"] if recorded_b else None,
+        models={
+            "a": {
+                "version": recorded_a["version"] if recorded_a else None,
+                "label": label_a or glb_a.name,
+                "source": layout.response_path(Path(step_a)),
+            },
+            "b": {
+                "version": recorded_b["version"] if recorded_b else None,
+                "label": label_b or glb_b.name,
+                "source": layout.response_path(Path(step_b)),
+            },
+        },
+    )
+
     with phase_recorder.observe("viewer_generation"):
-        html_path, url, mode = _render_diff(
+        html_path, snapshot_url, mode = _render_diff(
             glb_a,
             glb_b,
             overlay=overlay,
@@ -525,12 +557,38 @@ def _add_visual_response(
             diff_side_png=png_path,
             diff_overlay_png=overlay_png_path,
             diff_volume_png=volume_png_path,
+            parts=recorded_b["parts"] if recorded_b else None,
+            groups=recorded_b["groups"] if recorded_b else None,
+            previous_parts=recorded_a["parts"] if recorded_a else None,
+            viewer_context=diff_context,
+            label_a=label_a,
+            label_b=label_b,
         )
+
+    project_viewer = live.handoff_view(
+        layout.build_root,
+        html_path,
+        label=diff_label,
+        kind="diff",
+        metadata={"mode": mode},
+        open_browser=True,
+    )
+    canonical_url = project_viewer.get("url")
+    if not canonical_url:
+        _open_browser(snapshot_url)
 
     visual_resp = {
         "mode": mode,
         "html": _relative_to_cwd(html_path),
-        "url": url,
+        "url": canonical_url or snapshot_url,
+        "snapshot_url": snapshot_url,
+        "project_viewer": project_viewer,
+        "viewer_capabilities": viewer_capabilities(
+            project_viewer,
+            has_b=True,
+            has_parts=bool(recorded_b and recorded_b.get("parts")),
+            has_agent_view=bool(png_path or overlay_png_path or volume_png_path),
+        ),
     }
 
     if png_path is not None:
@@ -544,7 +602,6 @@ def _add_visual_response(
     if volume_png_path is not None:
         visual_resp["volume_png"] = _relative_to_cwd(volume_png_path)
 
-    _open_browser(url)
     response["visual"] = visual_resp
 
 

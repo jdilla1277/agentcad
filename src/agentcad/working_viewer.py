@@ -77,12 +77,30 @@ def prepare(root, revision):
                 source = Attempt(store, revision)._verify(geometry[0])
                 with silence_native_stdout():
                     export_glb(load_cad_shape(source), str(directory / "output.glb"))
+                from agentcad.canonical_viewer import build_viewer_context
+
+                revision_label = saved["request"]["label"]
                 _render_unified(
                     directory / "viewer.html",
                     directory / "output.glb",
                     label_a=revision,
                     default_mode="spec",
                     review={"change_receipt": receipt, "check_policy": saved["policy"]},
+                    viewer_context=build_viewer_context(
+                        root=store.root,
+                        label=revision_label,
+                        kind="revision",
+                        revision_id=revision,
+                        receipt_sha256=key,
+                        models={
+                            "a": {
+                                "version": None,
+                                "revision_id": revision,
+                                "receipt_sha256": key,
+                                "label": revision_label,
+                            }
+                        },
+                    ),
                 )
                 # Detect changed source/geometry/check dependencies before any
                 # render is addressable. Rename the whole pair atomically.
@@ -349,10 +367,12 @@ def reference(root, revision, *, open_browser=False, pinned=False):
     result = {
         "revision_id": revision,
         "opened": False,
+        "comments_enabled": bool(url),
         "pinned_revision_id": revision if pinned else None,
     }
     if url:
         result["url"] = url
+        result["canonical_url"] = url
     item = record.get("working_snapshots", {}).get(revision)
     if item:
         result["snapshot"] = str(Path(root) / item["html"])
