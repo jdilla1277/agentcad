@@ -1,6 +1,9 @@
+import ctypes
 import math
 import sys
+import threading
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 
 from OCP.AIS import AIS_InteractiveContext, AIS_Shape
@@ -55,6 +58,78 @@ def _linux_render_unavailable_error(exc):
     )
 
 
+class _XErrorEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("resourceid", ctypes.c_ulong),
+        ("serial", ctypes.c_ulong),
+        ("error_code", ctypes.c_ubyte),
+        ("request_code", ctypes.c_ubyte),
+        ("minor_code", ctypes.c_ubyte),
+    ]
+
+
+_X_ERROR_HANDLER = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(_XErrorEvent)
+)
+_X_ERROR_HANDLER_LOCK = threading.Lock()
+
+
+def _x11_error_setter():
+    set_handler = ctypes.CDLL("libX11.so.6").XSetErrorHandler
+    set_handler.argtypes = [ctypes.c_void_p]
+    set_handler.restype = ctypes.c_void_p
+    return set_handler
+
+
+def _guard_linux_graphics_setup(setup):
+    @wraps(setup)
+    def guarded(*args, **kwargs):
+        if not sys.platform.startswith("linux"):
+            return setup(*args, **kwargs)
+
+        try:
+            set_handler = _x11_error_setter()
+        except (OSError, AttributeError) as exc:
+            raise _linux_render_unavailable_error(exc) from exc
+        render_thread = threading.get_ident()
+        x11_errors = []
+        previous = None
+
+        @_X_ERROR_HANDLER
+        def capture_error(display, event):
+            if threading.get_ident() != render_thread:
+                # Xlib's handler is process-wide. Preserve the host's
+                # handling for X11 calls on other threads.
+                return _X_ERROR_HANDLER(previous)(display, event) if previous else 0
+            if not x11_errors:
+                error = event.contents
+                x11_errors.append(
+                    f"X11 error {error.error_code} on request "
+                    f"{error.request_code}.{error.minor_code} "
+                    f"(resource {error.resourceid:#x})"
+                )
+            return 0
+
+        with _X_ERROR_HANDLER_LOCK:
+            previous = set_handler(ctypes.cast(capture_error, ctypes.c_void_p))
+            try:
+                result = setup(*args, **kwargs)
+            except Exception as exc:
+                if not x11_errors:
+                    raise
+                detail = f"{x11_errors[0]}; {exc.__cause__ or exc}"
+                raise _linux_render_unavailable_error(RuntimeError(detail)) from exc
+            finally:
+                set_handler(previous)
+        if x11_errors:
+            raise _linux_render_unavailable_error(RuntimeError(x11_errors[0]))
+        return result
+
+    return guarded
+
+
 def _create_render_window(display_connection, width, height):
     """Create the platform window backing an otherwise offscreen render.
 
@@ -82,6 +157,7 @@ def _create_render_window(display_connection, width, height):
     return window
 
 
+@_guard_linux_graphics_setup
 def _setup_render(
     shape,
     width=800,

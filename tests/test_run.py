@@ -440,13 +440,20 @@ def test_run_preview_failure_preserves_registered_core(
         observed["manifest"] = manifest
         raise RuntimeError("injected preview failure")
 
+    def fail_view(*_args, **_kwargs):
+        from agentcad.render import RenderUnavailableError
+
+        raise RenderUnavailableError("injected GLX failure")
+
     monkeypatch.setattr(
         "agentcad.render.render_composite_4view",
         fail_preview,
     )
+    monkeypatch.setattr("agentcad.render.render_shape", fail_view)
 
     result = runner.invoke(cli, [
         "run", "script.py", "--output", "post_fail", "--no-view", "--no-daemon",
+        "--render", "iso",
     ])
 
     assert result.exit_code == 0
@@ -455,12 +462,24 @@ def test_run_preview_failure_preserves_registered_core(
     assert parsed["core"]["status"] == "success"
     assert parsed["artifacts"]["preview"]["status"] == "failed"
     assert "injected preview failure" in parsed["artifacts"]["preview"]["message"]
+    assert parsed["artifacts"]["renders"]["status"] == "failed"
+    assert "injected GLX failure" in parsed["artifacts"]["renders"]["message"]
+    assert "renders" not in parsed
+    assert "preview" not in parsed
     assert observed["meta"]["artifacts"]["preview"]["status"] == "pending"
     assert observed["manifest"]["current"] == "post_fail"
     assert observed["manifest"]["versions"][0]["status"] == "success"
     version_dir = isolated_dir / "v1_post_fail"
     assert (version_dir / "output.step").exists()
     assert (version_dir / "meta.json").exists()
+    assert (version_dir / "output.glb").exists()
+    assert (version_dir / "viewer.html").exists()
+    assert parsed["viewer"] == "v1_post_fail/viewer.html"
+    saved = json.loads((version_dir / "meta.json").read_text())
+    assert saved["artifacts"]["viewer"]["status"] == "success"
+    context = runner.invoke(cli, ["context"])
+    assert context.exit_code == 0, context.output
+    assert json.loads(context.stdout)["versions"][0]["label"] == "post_fail"
     assert not (isolated_dir / "v1_post_fail_failed").exists()
 
 

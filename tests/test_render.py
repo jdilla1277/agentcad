@@ -1,3 +1,6 @@
+import ctypes
+import os
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -9,6 +12,7 @@ from PIL import Image, ImageChops, ImageDraw
 import pytest
 
 from agentcad.render import (
+    _X_ERROR_HANDLER,
     _COMPOSITE_VIEWS,
     _comparison_frame_scales,
     _create_render_window,
@@ -65,6 +69,7 @@ def test_linux_display_connection_failure_is_actionable(monkeypatch):
         raise RuntimeError("display unavailable")
 
     monkeypatch.setattr(render_module.sys, "platform", "linux")
+    monkeypatch.setattr(render_module, "_x11_error_setter", lambda: lambda handler: None)
     monkeypatch.setattr(
         render_module,
         "Aspect_DisplayConnection",
@@ -78,6 +83,85 @@ def test_linux_display_connection_failure_is_actionable(monkeypatch):
     assert "X11/GLX" in message
     assert "X11/XWayland" in message
     assert "xvfb-run -a" in message
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_linux_graphics_setup_restores_handler(monkeypatch, raises):
+    @_X_ERROR_HANDLER
+    def host_handler(display, event):
+        return 0
+
+    host_address = ctypes.cast(host_handler, ctypes.c_void_p).value
+    handler = host_address
+
+    def set_handler(callback):
+        nonlocal handler
+        prior = handler
+        handler = callback.value if isinstance(callback, ctypes.c_void_p) else callback
+        return prior
+
+    def setup():
+        event = render_module._XErrorEvent(error_code=3, request_code=3)
+        _X_ERROR_HANDLER(handler)(None, ctypes.byref(event))
+        if raises:
+            raise RuntimeError("driver rejected the drawable")
+        return object()
+
+    monkeypatch.setattr(render_module.sys, "platform", "linux")
+    monkeypatch.setattr(render_module, "_x11_error_setter", lambda: set_handler)
+    with pytest.raises(RenderUnavailableError, match=r"X11 error 3 on request 3\.0") as exc_info:
+        render_module._guard_linux_graphics_setup(setup)()
+    assert ("driver rejected the drawable" in str(exc_info.value)) is raises
+    assert handler == host_address
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"),
+    reason="requires a Linux X11 display, such as Xvfb",
+)
+def test_linux_bad_window_during_setup_survives_xlib(tmp_path):
+    # A subprocess makes a regression in Xlib's fatal-error handling safe
+    # to run. The invalid drawable exercises real X11 protocol error delivery.
+    code = """
+import ctypes as c
+from build123d import Box
+from agentcad import render
+
+x11 = c.CDLL("libX11.so.6")
+x11.XOpenDisplay.argtypes = [c.c_char_p]
+x11.XOpenDisplay.restype = c.c_void_p
+x11.XCloseDisplay.argtypes = [c.c_void_p]
+x11.XGetWindowAttributes.argtypes = [c.c_void_p, c.c_ulong, c.c_void_p]
+display = x11.XOpenDisplay(None)
+assert display, "XOpenDisplay failed"
+
+def invalid_drawable(*args):
+    x11.XGetWindowAttributes(display, 0, c.create_string_buffer(1024))
+    raise RuntimeError("GLX rejected the drawable")
+
+create_window = render._create_render_window
+render._create_render_window = invalid_drawable
+try:
+    render.render_shape(Box(10, 10, 10).wrapped, "iso", "broken.png")
+except render.RenderUnavailableError as exc:
+    assert "X11 error 3 on request 3.0" in str(exc), str(exc)
+    assert "GLX rejected the drawable" in str(exc), str(exc)
+else:
+    raise AssertionError("expected an actionable graphics error")
+finally:
+    render._create_render_window = create_window
+    x11.XCloseDisplay(display)
+
+render.render_shape(Box(10, 10, 10).wrapped, "iso", "healthy.png")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, "PYTHONPATH": str(Path(render_module.__file__).resolve().parents[1])},
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "broken.png").exists()
+    assert (tmp_path / "healthy.png").stat().st_size > 0
 
 
 def test_render_shape_produces_png(tmp_path):
