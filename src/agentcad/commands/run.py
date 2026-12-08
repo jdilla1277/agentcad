@@ -2799,21 +2799,27 @@ def _run_impl(
         # Per-part previews use the resolved part id, which is unique and
         # path-safe even when display names are duplicated.
         if parts_output:
-            from agentcad.render import render_shape as _render_part_iso
+            from agentcad.render import _render_part_previews
 
             parts_dir = version_dir / "parts"
             parts_dir.mkdir(exist_ok=True)
             lifecycle.meta["parts"] = parts_output
             with render_phase("parts_preview", "per-part previews"):
-                for entry, raw in zip(parts_output, raw_parts):
-                    fname = f"{entry['id']}.png"
-                    _render_part_iso(
+                jobs = [
+                    (
                         raw["topo_shape"],
-                        "iso",
-                        parts_dir / fname,
-                        parts=[{**entry, "topo_shape": raw["topo_shape"]}],
+                        parts_dir / f"{entry['id']}.png",
+                        {
+                            "topo_shape": raw["topo_shape"],
+                            "color": entry.get("color"),
+                            "material": entry.get("material"),
+                        },
                     )
-                    entry["preview"] = f"{dir_name}/parts/{fname}"
+                    for entry, raw in zip(parts_output, raw_parts)
+                ]
+                _render_part_previews(jobs)
+                for entry, (_, path, _) in zip(parts_output, jobs):
+                    entry["preview"] = f"{dir_name}/parts/{path.name}"
 
     # Tier 1: GLB + diff + viewer.html normally run regardless of --preview.
     # The explicit --no-preview --no-diff --no-view combination is the

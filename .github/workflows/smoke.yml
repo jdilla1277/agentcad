@@ -88,7 +88,9 @@ jobs:
             tests/test_render.py::test_graphics_driver_restores_temporary_sync_setting \
             tests/test_render.py::test_capture_rejects_failed_readback_or_save \
             tests/test_run.py::test_run_preview_failure_preserves_registered_core \
+            tests/test_run.py::test_run_survives_fatal_window_initialization \
             tests/test_render.py::test_render_shape_produces_png \
+            tests/test_render.py::test_render_worker_roundtrips_geometry_and_views \
             tests/test_render_cmd.py::test_render_defaults_to_800_by_600 \
             tests/test_render_cmd.py::test_render_unavailable_returns_actionable_json \
             tests_b3d/test_daemon_request_isolation.py tests_b3d/test_workspace_image_delivery.py -q

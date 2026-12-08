@@ -175,7 +175,7 @@ def queue_bad_window(*args):
 render.OpenGl_GraphicDriver = remember_driver
 render.AIS_InteractiveContext = queue_bad_window
 try:
-    render.render_shape(Box(10, 10, 10).wrapped, "iso", "broken.png")
+    render.render_shape.__wrapped__(Box(10, 10, 10).wrapped, "iso", "broken.png")
 except render.RenderUnavailableError as exc:
     assert "X11 error 3 on request 4.0" in str(exc), str(exc)
     assert ("graphics setup failed after sending XDestroyWindow" in str(exc)) == raises
@@ -185,7 +185,7 @@ finally:
     render.OpenGl_GraphicDriver = new_driver
     render.AIS_InteractiveContext = new_context
 
-render.render_shape(Box(10, 10, 10).wrapped, "iso", "healthy.png")
+render.render_shape.__wrapped__(Box(10, 10, 10).wrapped, "iso", "healthy.png")
 """
     result = subprocess.run(
         [sys.executable, "-c", code, "raise" if raises else "return"],
@@ -220,6 +220,23 @@ def test_render_shape_produces_png(tmp_path):
     render_shape(shape, "iso", out)
     assert out.exists()
     assert out.stat().st_size > 0
+
+
+def test_render_worker_roundtrips_geometry_and_views(tmp_path, monkeypatch):
+    monkeypatch.setattr(render_module, "_ISOLATE_NATIVE_RENDER", True)
+    shape = _make_box_shape()
+    outputs = [tmp_path / "front.png", tmp_path / "iso.png"]
+    part = {"topo_shape": shape, "color": "#ff0000", "material": "matte"}
+    render_shape_batch(
+        shape, iter(["front", (45, -30)]), iter(outputs), width=160, height=120,
+        parts=[part],
+    )
+    for path in outputs:
+        with Image.open(path) as image:
+            assert image.size == (160, 120)
+    part_paths = [tmp_path / "part-a.png", tmp_path / "part-b.png"]
+    render_module._render_part_previews([(shape, path, part) for path in part_paths])
+    assert all(path.stat().st_size > 0 for path in part_paths)
 
 
 def test_render_shape_supports_custom_size_and_msaa(tmp_path):

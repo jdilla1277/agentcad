@@ -1,4 +1,5 @@
 import ctypes
+import inspect
 import math
 import os
 import sys
@@ -79,6 +80,7 @@ _X_ERROR_HANDLER = ctypes.CFUNCTYPE(
     ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(_XErrorEvent)
 )
 _X_ERROR_HANDLER_LOCK = threading.Lock()
+_ISOLATE_NATIVE_RENDER = sys.platform.startswith("linux")
 
 
 def _x11_error_setter():
@@ -110,11 +112,14 @@ def _guard_linux_graphics_setup(setup):
                 return _X_ERROR_HANDLER(previous)(display, event) if previous else 0
             if not x11_errors:
                 error = event.contents
-                x11_errors.append(
+                message = (
                     f"X11 error {error.error_code} on request "
                     f"{error.request_code}.{error.minor_code} "
                     f"(resource {error.resourceid:#x})"
                 )
+                x11_errors.append(message)
+                # The worker may fault in OCCT before setup can raise in Python.
+                print(message, file=sys.stderr, flush=True)
             return 0
 
         with _X_ERROR_HANDLER_LOCK:
@@ -370,6 +375,25 @@ def _apply_camera(view, zoom, focus, fit):
     view.Redraw()
 
 
+def _isolate_linux_render(render):
+    signature = inspect.signature(render)
+
+    @wraps(render)
+    def isolated(*args, **kwargs):
+        if not _ISOLATE_NATIVE_RENDER:
+            return render(*args, **kwargs)
+        from agentcad.render_worker import render_in_worker
+
+        arguments = dict(signature.bind(*args, **kwargs).arguments)
+        for name in ("view_specs", "output_paths"):
+            if name in arguments:
+                arguments[name] = list(arguments[name])
+        return render_in_worker(render.__name__, arguments)
+
+    return isolated
+
+
+@_isolate_linux_render
 def render_shape(shape, view_name, output_path, width=800, height=600,
                  zoom=1.0, focus=None, fit=True, parts=None, msaa=0, validation_markers=None):
     """Render a TopoDS_Shape to a PNG file from the given view."""
@@ -383,6 +407,7 @@ def render_shape(shape, view_name, output_path, width=800, height=600,
     _capture(view, output_path, width, height, msaa=msaa)
 
 
+@_isolate_linux_render
 def render_shape_batch(
     shape,
     view_specs,
@@ -433,6 +458,13 @@ def render_shape_batch(
         view.FitAll()
         view.Redraw()
         _capture(view, out_path, width, height, msaa=msaa)
+
+
+@_isolate_linux_render
+def _render_part_previews(jobs):
+    """Render a build's per-part PNGs with one worker startup."""
+    for shape, path, part in jobs:
+        render_shape.__wrapped__(shape, "iso", path, parts=[part])
 
 
 # The default composite balances plan and underside coverage with two
@@ -541,6 +573,7 @@ def _image_label_font(size):
             return ImageFont.load_default()
 
 
+@_isolate_linux_render
 def render_geometry_sheet(shape, output_path, *, annotations, dimensions, title, target=None):
     """1024-square inspection sheet: assembly-frame iso/top/front/right.
 
@@ -1134,6 +1167,7 @@ def render_diff_side_by_side(
     return source_views
 
 
+@_isolate_linux_render
 def render_shape_custom(shape, azimuth, elevation, output_path,
                         width=800, height=600, zoom=1.0, focus=None, fit=True,
                         parts=None, msaa=0, validation_markers=None):
