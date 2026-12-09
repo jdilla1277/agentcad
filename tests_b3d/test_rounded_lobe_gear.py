@@ -52,6 +52,7 @@ def test_rounded_lobe_gear_has_all_tips_and_valleys(tooth_count):
     (12, {"tip_fillet": 3.5}, "tip_fillet does not fit"),
     (12, {"valley_fillet": 9}, "valley_fillet does not fit"),
     (12, {"thickness": float("nan")}, "thickness"),
+    (12, {"thickness": 1e-8}, "try increasing thickness"),
 ])
 def test_rounded_lobe_gear_rejects_incompatible_dimensions(tooth_count, overrides, message):
     with pytest.raises(ValueError, match=message):

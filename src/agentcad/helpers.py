@@ -1383,7 +1383,10 @@ def rounded_lobe_gear(
         if len(profile.edges()) != expected_edges or not profile.is_valid:
             raise ValueError(message)
 
-    gear = Solid.extrude(profile, (0, 0, thickness))
+    try:
+        gear = Solid.extrude(profile, (0, 0, thickness))
+    except Standard_Failure as error:
+        raise ValueError("could not extrude the gear profile; try increasing thickness") from error
     if not gear.is_valid or gear.volume <= 0:
         raise ValueError("rounded_lobe_gear could not create a valid solid from these dimensions")
     return gear
