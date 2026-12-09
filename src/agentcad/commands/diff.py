@@ -160,6 +160,11 @@ def diff(ref1, ref2, visual, overlay, no_daemon):
         argv.append("--overlay")
     maybe_route_through_daemon(argv, no_daemon=no_daemon)
 
+    if visual:
+        from agentcad.canonical_viewer import validate_project_for_view
+
+        validate_project_for_view()
+
     file_a = _resolve_file_ref(ref1)
     file_b = _resolve_file_ref(ref2)
     if (
@@ -425,6 +430,14 @@ def _add_visual_response(
     solid_comparison=None,
     phase_recorder=None,
 ):
+    from agentcad import project_viewer as live
+    from agentcad.canonical_viewer import (
+        build_viewer_context,
+        ensure_project_for_view,
+        resolve_recorded_version_assets,
+        validate_project_for_view,
+        viewer_capabilities,
+    )
     from agentcad.commands.view import (
         _open_browser,
         _render_diff,
@@ -434,6 +447,7 @@ def _add_visual_response(
         _resolve_to_glb_and_shape,
     )
 
+    validate_project_for_view()
     glb_a, shape_a, err = _resolve_to_glb_and_shape(str(step_a))
     if err:
         click.echo(json.dumps({"command": "diff", "status": "error", "message": err}))
@@ -443,7 +457,8 @@ def _add_visual_response(
         click.echo(json.dumps({"command": "diff", "status": "error", "message": err}))
         sys.exit(1)
 
-    out_dir = derived_dir("diff", step_a, step_b) if get_project().configured else Path.cwd()
+    layout, auto_initialized = ensure_project_for_view()
+    out_dir = derived_dir("diff", step_a, step_b) if layout.configured else Path.cwd()
     png_path = None
     overlay_png_path = None
     volume_glb_path = None
@@ -516,14 +531,6 @@ def _add_visual_response(
             "Loaded inputs did not include B-rep shapes.",
         )
 
-    from agentcad import project_viewer as live
-    from agentcad.canonical_viewer import (
-        build_viewer_context,
-        resolve_recorded_version_assets,
-        viewer_capabilities,
-    )
-
-    layout = get_project()
     recorded_a = resolve_recorded_version_assets(layout, step_a)
     recorded_b = resolve_recorded_version_assets(layout, step_b)
     label_a = recorded_a["label"] if recorded_a and recorded_a.get("label") else None
@@ -605,6 +612,10 @@ def _add_visual_response(
         visual_resp["volume_glb"] = _relative_to_cwd(volume_glb_path)
     if volume_png_path is not None:
         visual_resp["volume_png"] = _relative_to_cwd(volume_png_path)
+
+    if auto_initialized:
+        visual_resp["project_initialized"] = True
+        response["project_initialized"] = True
 
     response["visual"] = visual_resp
 

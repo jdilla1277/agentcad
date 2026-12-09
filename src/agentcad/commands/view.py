@@ -680,10 +680,18 @@ window.agentcadViewer = {
 
 // The project shell swaps complete snapshots only after the next model has
 // loaded. Standalone file viewers keep working without a parent or server.
+function currentModelIdentityKey() {
+  const src = sourceForRole(currentModelRole());
+  if (src.revision_id) return `rev:${src.revision_id}`;
+  if (src.version !== null && src.version !== undefined) return `ver:${src.version}`;
+  if (src.source) return `src:${src.source}`;
+  return null;
+}
 function captureLiveState() {
   return {
     commentsOpen: document.getElementById('comments-panel').classList.contains('open'),
     selectedCommentId,
+    modelKey: currentModelIdentityKey(),
     mode: currentMode, hasB,
     position: camera.position.toArray(), target: controls.target.toArray(),
     autoRotate: controls.autoRotate,
@@ -696,8 +704,23 @@ function captureLiveState() {
     }),
   };
 }
-function restoreLiveState(state) {
+function restoreLiveState(state, { handoff = false } = {}) {
   if (!state) return false;
+  if (handoff) {
+    // Explicit view_id handoffs (diff --visual [--overlay], view <a> <b>,
+    // view --validation/--spec/--measure, parts view, view other.step) carry
+    // their own requested mode, auto-fit/focused camera, and PART_REVIEW state.
+    // Preserve only the comment drawer when staying on the same model.
+    const curKey = currentModelIdentityKey();
+    const sameModel = Boolean(state.modelKey && curKey && state.modelKey === curKey);
+    if (sameModel && state.commentsOpen && !['parts', 'agent-view', 'spec'].includes(currentMode)) {
+      selectedCommentId = state.selectedCommentId || null;
+      setCommentPanel(true, { preserveCamera: true });
+    }
+    renderReviewComments();
+    publishViewerDebugState();
+    return false;
+  }
   let mode = state.mode;
   // First-run A represents current. In a subsequent A/B snapshot current is B.
   if (!state.hasB && hasB && mode === 'single-a') mode = 'single-b';
@@ -751,7 +774,7 @@ window.addEventListener('message', event => {
     tellProject('agentcad:state', {state:captureLiveState(), busy:exportBtn.disabled || commentBusy,
       busyReason: commentBusy ? 'Finish or save your comment to show the latest build' : 'Waiting for GIF export'});
   } else if (event.data?.type === 'agentcad:restore') {
-    const fallback = restoreLiveState(event.data.state);
+    const fallback = restoreLiveState(event.data.state, { handoff: Boolean(event.data.handoff) });
     renderFrame();
     tellProject('agentcad:restored', {fallback});
   }

@@ -314,3 +314,44 @@ def test_initial_build_and_parts_view_offline_snapshots_embed_scoped_live_urls(r
         assert pinned_url in parts_html
     finally:
         live.stop_service()
+
+
+def test_diff_visual_loose_steps_auto_initializes_and_respects_build_dir_recovery(
+    runner, isolated_dir, monkeypatch
+):
+    """`diff a.step b.step --visual` bootstraps agentcad.json so review CLI works,
+    and preserves build_root_not_initialized protection for mistaken --build-dir."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    step_a = _make_step(isolated_dir / "a.step", size=(20, 15, 10))
+    step_b = _make_step(isolated_dir / "b.step", size=(30, 18, 12))
+    assert not (isolated_dir / "agentcad.json").exists()
+    try:
+        res = runner.invoke(cli, ["diff", str(step_a), str(step_b), "--visual", "--no-daemon"])
+        assert res.exit_code == 0, res.output
+        data = json.loads(res.stdout)
+        assert data["project_initialized"] is True
+        assert data["visual"]["project_initialized"] is True
+        assert data["visual"]["url"].startswith("http://127.0.0.1:")
+        assert data["visual"]["viewer_capabilities"]["comments_enabled"] is True
+        assert (isolated_dir / "agentcad.json").is_file()
+
+        listed = runner.invoke(cli, ["review", "list"])
+        assert listed.exit_code == 0, listed.output
+        listed_data = json.loads(listed.stdout)
+        assert listed_data["status"] == "success"
+        assert listed_data["count"] == 0
+
+        # Mistaken --build-dir inside an initialized project must fail cleanly
+        # before creating the directory.
+        mistaken = isolated_dir / "mistaken"
+        bad = runner.invoke(
+            cli,
+            ["diff", str(step_a), str(step_b), "--visual", "--no-daemon", "--build-dir", str(mistaken)],
+        )
+        assert bad.exit_code != 0
+        payload = json.loads(bad.stdout)
+        assert payload["reason"] == "build_root_not_initialized"
+        assert payload["recovery"]["action"] == "use_existing_project"
+        assert not mistaken.exists()
+    finally:
+        live.stop_service()

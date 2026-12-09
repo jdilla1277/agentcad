@@ -295,13 +295,16 @@ window.addEventListener('message', event => {
     pending.ready = true;
     clearTimeout(pending.timer);
     if (current) send(current, 'agentcad:capture');
-    else send(pending, 'agentcad:restore', {state:null});
+    else send(pending, 'agentcad:restore', {state:null, handoff: Boolean(pending.view_id)});
   } else if (fromCurrent && data.type === 'agentcad:state') {
     if (data.busy) {
       restoreWarning = ' — ' + (data.busyReason || 'Waiting for GIF export');
       showStatus(); return;
     }
-    send(pending, 'agentcad:restore', {state:data.state});
+    send(pending, 'agentcad:restore', {
+      state: data.state,
+      handoff: Boolean(pending.view_id || current?.view_id),
+    });
   } else if (fromPending && data.type === 'agentcad:restored') {
     const old = current;
     current = pending; pending = null;

@@ -258,3 +258,142 @@ def test_view_loose_step_parts_view_and_offline_snapshot_handoff(
         finally:
             browser.close()
             live.stop_service()
+
+
+@pytest.mark.browser
+@pytest.mark.timeout(240)
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_reused_live_tab_preserves_handoff_mode_and_camera_but_keeps_incremental_state(
+    engine, runner, isolated_dir, monkeypatch
+):
+    """Explicit view_id handoffs (diff --overlay, view --measure, parts view, loose STEP)
+    must not have their mode or auto-fit camera clobbered when reusing an open live tab,
+    while incremental run vN -> vN+1 still preserves mode and camera."""
+    if os.environ.get("AGENTCAD_BROWSER_SMOKE") != "1":
+        pytest.skip("set AGENTCAD_BROWSER_SMOKE=1")
+    import math
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    _invoke(runner, "init", "--name", "handoff-mode-smoke", "--no-agent-setup")
+    (isolated_dir / "assembly.py").write_text(
+        'show_object(Box(30, 20, 6), id="base", name="Base")\n'
+        'show_object(Pos(0, 0, 6) * Box(12, 12, 8), id="lid", name="Lid")\n'
+    )
+    v1 = _invoke(runner, "run", "assembly.py", "--label", "assy-v1", "--no-preview", "--no-diff", "--no-daemon")
+    (isolated_dir / "assembly.py").write_text(
+        'show_object(Box(34, 22, 6), id="base", name="Base")\n'
+        'show_object(Pos(0, 0, 6) * Box(14, 14, 10), id="lid", name="Lid")\n'
+    )
+    v2 = _invoke(runner, "run", "assembly.py", "--label", "assy-v2", "--no-preview", "--no-daemon")
+    huge_step = isolated_dir / "huge_enclosure.step"
+    export_step(Box(400, 300, 150), str(huge_step))
+
+    with sync_playwright() as playwright:
+        browser = getattr(playwright, engine).launch(headless=True)
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(v2["project_viewer"]["url"])
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('Showing v2 · assy-v2')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            frame.click("#btn-single-b")
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "single-b"
+
+            # 1. `diff 1 2 --visual --overlay` on an open single-b tab must open in overlay mode.
+            diff_res = _invoke(runner, "diff", "1", "2", "--visual", "--overlay", "--no-daemon")
+            assert diff_res["visual"]["project_viewer"]["reused"] is True
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('assy-v1 vs assy-v2')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "overlay"
+            assert frame.locator("#overlay-controls").is_visible()
+
+            # 2. `view <step> --measure` on the open overlay tab must open in spec mode
+            #    with #spec-panel visible and NO fallback warning.
+            v2_step = isolated_dir / v2["outputs"]["step"]
+            measure_res = _invoke(runner, "view", str(v2_step), "--measure")
+            assert measure_res["project_viewer"]["reused"] is True
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('Viewing assy-v2')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "spec"
+            assert frame.locator("#spec-panel").is_visible()
+            assert "Previous mode unavailable" not in page.locator("#status").text_content()
+
+            # 3. Switch to non-3D `parts` mode, then run `parts view --isolate lid --ghost-rest`:
+            #    must switch back to 3D `single-a` with `lid` isolated (not stuck in `parts`!).
+            frame.click("#btn-parts")
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "parts"
+            parts_res = _invoke(
+                runner, "parts", "view", "assy-v2", "--isolate", "lid", "--ghost-rest"
+            )
+            assert parts_res["project_viewer"]["reused"] is True
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('assy-v2 parts')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            parts_state = frame.evaluate("window.agentcadViewer.debugState()")
+            assert parts_state["mode"] == "single-a"
+            assert frame.locator("#canvas").is_visible()
+            assert {p["id"]: p for p in parts_state["parts"]}["lid"]["isolated"] is True
+            assert parts_state["ghost_rest"] is True
+
+            # 4. Viewing a much larger loose STEP file must auto-fit the camera instead of
+            #    inheriting the tight camera from the 14mm lid focus.
+            cam_small = parts_state["camera"]
+            small_dist = math.dist(cam_small["position"], cam_small["target"])
+            huge_res = _invoke(runner, "view", str(huge_step))
+            assert huge_res["project_viewer"]["reused"] is True
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('huge_enclosure')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            cam_huge = frame.evaluate("window.agentcadViewer.debugState().camera")
+            huge_dist = math.dist(cam_huge["position"], cam_huge["target"])
+            assert huge_dist > small_dist * 3.0
+            assert huge_dist > 300.0
+
+            # 5. Incremental builds (v3 -> v4) STILL preserve mode and camera across swaps.
+            (isolated_dir / "assembly.py").write_text(
+                'show_object(Box(36, 22, 6), id="base", name="Base")\n'
+                'show_object(Pos(0, 0, 6) * Box(14, 14, 10), id="lid", name="Lid")\n'
+            )
+            _invoke(runner, "run", "assembly.py", "--label", "assy-v3", "--no-preview", "--no-daemon")
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('Showing v3 · assy-v3')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            frame.click("#pause-btn")
+            frame.click("#btn-overlay")
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "overlay"
+            cam_v3 = frame.evaluate("window.agentcadViewer.debugState().camera")
+
+            (isolated_dir / "assembly.py").write_text(
+                'show_object(Box(38, 22, 6), id="base", name="Base")\n'
+                'show_object(Pos(0, 0, 6) * Box(14, 14, 10), id="lid", name="Lid")\n'
+            )
+            _invoke(runner, "run", "assembly.py", "--label", "assy-v4", "--no-preview", "--no-daemon")
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('Showing v4 · assy-v4')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            state_v4 = frame.evaluate("window.agentcadViewer.debugState()")
+            assert state_v4["mode"] == "overlay"
+            assert math.dist(state_v4["camera"]["position"], cam_v3["position"]) < 1e-2
+            assert not errors
+        finally:
+            browser.close()
+            live.stop_service()
