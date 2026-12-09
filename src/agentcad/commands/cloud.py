@@ -1,6 +1,7 @@
 """Explicit cloud operations; all network behavior lives in the shared adapter."""
 
 import json
+import webbrowser
 
 import click
 
@@ -8,7 +9,10 @@ from agentcad.cloud import cloud_call
 
 
 def _emit(operation, **kwargs):
-    result = cloud_call(operation, **kwargs)
+    _emit_result(cloud_call(operation, **kwargs))
+
+
+def _emit_result(result):
     click.echo(json.dumps(result))
     if result.get("status") in {"error", "failed"}:
         raise SystemExit(1)
@@ -237,9 +241,22 @@ def billing_statement(limit, before):
 @click.option("--idempotency-key", required=True, help="Save a unique key before calling; reuse it after a lost response.")
 @click.option("--accept-credit-terms", required=True, help="Version of the test credit terms reviewed by the owner.")
 @click.option("--test-mode", is_flag=True, required=True, help="Required: only test credit is created.")
-def billing_top_up(amount_usd, idempotency_key, accept_credit_terms, test_mode):
-    """Create a Stripe TEST checkout link after owner agreement. No live payment."""
-    _emit("billing_top_up", amount_usd=amount_usd, idempotency_key=idempotency_key, accepted_credit_terms_version=accept_credit_terms, test_mode=test_mode)
+@click.option("--no-browser", is_flag=True, help="Return the checkout link without opening a browser.")
+def billing_top_up(amount_usd, idempotency_key, accept_credit_terms, test_mode, no_browser):
+    """Create and open a Stripe TEST checkout after owner agreement."""
+    result = cloud_call(
+        "billing_top_up", amount_usd=amount_usd, idempotency_key=idempotency_key,
+        accepted_credit_terms_version=accept_credit_terms, test_mode=test_mode,
+    )
+    if result.get("status") == "success":
+        opened = False
+        if not no_browser and result.get("checkout_state") == "open":
+            try:
+                opened = bool(webbrowser.open(result["checkout_url"]))
+            except (OSError, webbrowser.Error):
+                pass  # The verified link remains available in the JSON result.
+        result["browser_opened"] = opened
+    _emit_result(result)
 
 
 @billing.command("top-up-status")

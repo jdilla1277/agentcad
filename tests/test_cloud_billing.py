@@ -62,11 +62,19 @@ def test_test_topup_creation_uses_saved_key_and_never_accepts_a_live_checkout():
    with pytest.raises(CloudError):client.billing_top_up('20','request-key-000000','credit-terms-v1',test_mode=True)
 def test_test_topup_cli_and_mcp_use_the_real_dispatcher(monkeypatch):
  import agentcad.mcp.server as server
+ import webbrowser
+ opened=[]
+ monkeypatch.setattr(webbrowser,'open',lambda url: opened.append(url) or True)
  calls=[]
  def handle(request):calls.append(request);return httpx.Response(200,json=CHECKOUT if request.method=='POST' else {**CHECKOUT,'checkout_state':'paid','credited_usd':'20','dispute_open':False})
  monkeypatch.setattr(CloudClient,'from_env',classmethod(lambda cls:cls('https://api.example.test','key_'+'a'*24,'s'*48,transport=httpx.MockTransport(handle))))
- result=CliRunner().invoke(cloud,['billing','top-up','--amount-usd','20','--idempotency-key','request-key-000000','--accept-credit-terms','credit-terms-v1','--test-mode']);assert result.exit_code==0,result.stdout
+ args=['billing','top-up','--amount-usd','20','--idempotency-key','request-key-000000','--accept-credit-terms','credit-terms-v1','--test-mode']
+ result=CliRunner().invoke(cloud,args);assert result.exit_code==0,result.stdout
+ assert json.loads(result.stdout)['browser_opened'] is True
+ result=CliRunner().invoke(cloud,args+['--no-browser']);assert result.exit_code==0,result.stdout
+ assert json.loads(result.stdout)['browser_opened'] is False
  result=CliRunner().invoke(cloud,['billing','top-up-status',TOPUP,'--test-mode']);assert result.exit_code==0,result.stdout
  assert asyncio.run(server.cloud_billing_top_up('20','request-key-000000','credit-terms-v1',test_mode=True))['environment']=='test'
  assert asyncio.run(server.cloud_billing_top_up_status(TOPUP,test_mode=True))['credited_usd']=='20'
- assert len(calls)==4
+ assert len(calls)==5
+ assert opened==[CHECKOUT["checkout_url"]]
