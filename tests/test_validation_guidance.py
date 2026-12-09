@@ -21,7 +21,8 @@ def fixture(case):
 
 
 def run_script(runner, directory, source, *, runtime="build123d", dry=False, extra=()):
-    assert runner.invoke(cli, ["init", "--runtime", runtime]).exit_code == 0
+    if not (directory / "agentcad.json").exists():
+        assert runner.invoke(cli, ["init", "--runtime", runtime]).exit_code == 0
     (directory / "part.py").write_text(source)
     result = runner.invoke(cli, ["run", "part.py", "--label", "part", *QUIET, *extra, *(["--dry-run"] if dry else [])])
     assert result.stdout, repr(result.exception)
