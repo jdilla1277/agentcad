@@ -73,7 +73,7 @@ def render_in_worker(operation, arguments):
 
 def main(directory):
     from agentcad import render
-    from agentcad.step_io import load_cad_shape
+    from agentcad.step_io import _load_brep_topods
 
     root = Path(directory)
     shapes = {}
@@ -82,7 +82,12 @@ def main(directory):
         if set(value) == {"__render_brep__"}:
             name = value["__render_brep__"]
             if name not in shapes:
-                shapes[name] = load_cad_shape(root / name)
+                # Render inputs include isolated edges and vertices used as
+                # highlights. They are valid BReps even without any faces.
+                shape = _load_brep_topods(root / name)
+                if shape.IsNull():
+                    raise ValueError(f"Render input {name} contains a null shape.")
+                shapes[name] = shape
             return shapes[name]
         return value
 
