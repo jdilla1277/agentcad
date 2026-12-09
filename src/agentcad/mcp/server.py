@@ -17,11 +17,14 @@ from mcp.types import ToolAnnotations, CallToolResult, ImageContent, TextContent
 
 from agentcad.cli import cli
 from agentcad.cloud import CloudError, cloud_call
+from agentcad.mcp import image_ui
 
 class AgentCADMCP(FastMCP):
     async def list_tools(self):
         tools = await super().list_tools()
         for tool in tools:
+            if "experimental_geometry_search" in tool.inputSchema.get("properties", {}):
+                tool.inputSchema["properties"]["experimental_geometry_search"]["description"] = "Explicit per-call WIP opt-in for exact geometry queries, retained pages and candidate-manifest retrieval; default false."
             if "experimental_inspect" in tool.inputSchema.get("properties", {}):
                 tool.inputSchema["properties"]["experimental_inspect"]["description"] = "Deprecated compatibility input; ignored. Milestone 2 import and Inspect features are available without opt-in."
                 tool.inputSchema["properties"]["experimental_inspect"]["deprecated"] = True
@@ -30,18 +33,20 @@ class AgentCADMCP(FastMCP):
                     "Explicit per-call WIP opt-in. Must be true for retained changes, declared checks, stage, promote and authored-run retry/status; default false."
                 )
                 tool.description += "\nWIP change workflows require experimental_changes=true on every call; ordinary CAD calls default to false."
-            if tool.name.startswith("cloud_") or tool.name in {"import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
+            if tool.name.startswith("cloud_") or tool.name in {"render", "deliver_image", "import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
                 tool.inputSchema["additionalProperties"] = False
         return tools
 
     async def call_tool(self, name, arguments):
+        if arguments and "experimental_geometry_search" in arguments and type(arguments["experimental_geometry_search"]) is not bool:
+            raise ValueError(f"Invalid {name} arguments: experimental_geometry_search must be a boolean.")
         if arguments and "experimental_inspect" in arguments and type(arguments["experimental_inspect"]) is not bool:
             raise ValueError(f"Invalid {name} arguments: experimental_inspect must be a boolean.")
         if arguments and "experimental_changes" in arguments and type(arguments["experimental_changes"]) is not bool:
             raise ValueError(f"Invalid {name} arguments: experimental_changes must be a boolean.")
         # FastMCP otherwise drops unknown arguments before calling a tool.
         # Closed tool contracts must reject unsupported options before work.
-        if name.startswith("cloud_") or name in {"import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
+        if name.startswith("cloud_") or name in {"render", "deliver_image", "import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
             import jsonschema
 
             tool = self._tool_manager.get_tool(name)
@@ -55,11 +60,30 @@ class AgentCADMCP(FastMCP):
         return await super().call_tool(name, arguments)
 
 
-mcp = AgentCADMCP(name="agentcad")
+mcp = AgentCADMCP(name="agentcad", instructions=(
+    "Local inspect and render include an image viewer in MCP Apps-capable hosts. "
+    "Use that attached viewer for human-visible images; do not replace it with Markdown file links. "
+    "PNG attachments let the agent inspect images; a successful tool response does not prove human display. "
+    "When a host cannot render the viewer and has a proven shared-file presentation path, "
+    "local inspect(image=True) or render can explicitly pass delivery_dir from the "
+    "current client's writable workspace when it shares the MCP filesystem. Never guess "
+    "or remember another chat's directory. Retry saved PNG bytes with deliver_image and "
+    "their hash. Use the returned delivered_path in the host's supported presentation; "
+    "do not invent sandbox: URLs for Mac paths. Verify final links and inline display "
+    "separately. Remote/cloud filesystems are not automatically shared."
+))
+
+
+@mcp.resource(image_ui.URI, name="AgentCAD inspection and render images", mime_type=image_ui.MIME_TYPE,
+              meta={'ui': {'prefersBorder': True, 'csp': {'connectDomains': [], 'resourceDomains': []}},
+                    'openai/widgetDescription': 'Saved AgentCAD inspection images or rendered views, with view selection and fit or actual-size viewing.'})
+def image_viewer() -> str:
+    """Self-contained viewer; image bytes arrive with the tool result, not URLs."""
+    return image_ui.html()
 
 
 async def _cloud_tool(operation, **kwargs):
-    if operation in {"run", "import_step", "check_spec", "download"}:
+    if operation in {"run", "import_step", "check_spec", "download", "stage", "change_download"}:
         # Local tools temporarily chdir on this event loop. Freeze the caller's
         # base directory before yielding so a worker cannot use that temporary cwd.
         try:
@@ -205,14 +229,16 @@ async def cloud_diff(project: str, from_version: int, to_version: int, idempoten
 
 
 @mcp.tool()
-async def cloud_job(project: str, job: str, wait_seconds: int = 0) -> dict:
+async def cloud_job(project: str, job: str, wait_seconds: int = 0, experimental_changes: bool = False) -> dict:
     """Read a cloud job and, when complete, its nested result or measurement.
 
     wait_seconds is 0..60. Queued/running means poll this same job again, not
     resubmit it. Job status is distinct from result.geometry_valid, result.passed,
     and result.comparison_3d.status. A failed job returns its reason.
+    Staged jobs require experimental_changes=True on every poll and include
+    retained change evidence when available. Passing candidates remain unaccepted.
     """
-    return await _cloud_tool("job", project=project, job=job, wait_seconds=wait_seconds)
+    return await _cloud_tool("job", project=project, job=job, wait_seconds=wait_seconds, experimental_changes=experimental_changes)
 
 
 @mcp.tool()
@@ -241,6 +267,47 @@ async def cloud_download(project: str, destination: str, job: str | None = None,
     """
     return await _cloud_tool("download", project=project, destination=destination, job=job, kind=kind,
                        version=version, path=path, cwd=cwd, overwrite=overwrite)
+
+
+@mcp.tool()
+async def cloud_stage(project: str, script: str, label: str, idempotency_key: str,
+                      requirements_file: str | None = None, experimental_changes: bool = False,
+                      cwd: str | None = None) -> dict:
+    """WIP: upload one local Python file into a retained staged attempt, not accepted history.
+
+    Save idempotency_key first; identical retries do not rerun terminal CAD. Optional
+    requirements_file contains declared checks (not version-level check-spec JSON).
+    Omission inherits the selected policy. Poll cloud_job with experimental_changes=True.
+    Job succeeded only means assessment finished; read change.receipt and execution_status.
+    Passing means eligible, not accepted. No hosted promotion is available yet.
+    """
+    return await _cloud_tool("stage", project=project, script=script, label=label,
+                             idempotency_key=idempotency_key, requirements_file=requirements_file,
+                             experimental_changes=experimental_changes, cwd=cwd)
+
+
+@mcp.tool()
+async def cloud_change(project: str, revision: str, experimental_changes: bool = False) -> dict:
+    """WIP: read exact retained checks, source and geometry references, including incomplete attempts.
+
+    Missing geometry stays absent; accepted geometry is never substituted.
+    """
+    return await _cloud_tool("change", project=project, revision=revision, experimental_changes=experimental_changes)
+
+
+@mcp.tool()
+async def cloud_change_download(project: str, revision: str, destination: str,
+                                kind: Literal["step", "source"] = "step",
+                                experimental_changes: bool = False, overwrite: bool = False,
+                                cwd: str | None = None) -> dict:
+    """WIP: save exact diagnostic STEP or source to an explicit local file.
+
+    Verify saved size/hash before publishing; preserve existing files unless overwrite=True.
+    These are candidate diagnostics, not accepted deliverables. Missing artifacts fail explicitly.
+    """
+    return await _cloud_tool("change_download", project=project, revision=revision,
+                             destination=destination, kind=kind, experimental_changes=experimental_changes,
+                             overwrite=overwrite, cwd=cwd)
 
 
 def isolate_protocol_stdout() -> None:
@@ -324,6 +391,27 @@ def _invoke(args: list[str], cwd: str | None = None, *, input: str | None = None
     )
 
 
+def _with_region_map_image(result, *, cwd):
+    """Attach a saved region map PNG; its bytes must match png_sha256."""
+    image = result.get("image") or {}
+    if image.get("status") != "success":
+        return result
+    path = Path(image["png"])
+    if not path.is_absolute():
+        path = Path(result.get("project_root") or cwd or ".") / path
+    try:
+        png = path.read_bytes()
+        if hashlib.sha256(png).hexdigest() != image["png_sha256"]:
+            raise ValueError("The region map PNG changed before attachment; retry the inspect call.")
+    except (OSError, ValueError) as exc:
+        return {**result, "status": "error", "error_kind": "image_unavailable",
+                "image": {**image, "status": "failed", "message": str(exc)},
+                "suggestion": "Retry the inspect call; the region records and selectors above are still usable."}
+    attachment = ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii"))
+    return CallToolResult(content=[TextContent(type="text", text=json.dumps(result)), attachment],
+                          structuredContent=result)
+
+
 @mcp.tool()
 async def feedback(message: str | None = None, report: str | None = None,
                    local_only: bool = False, send: bool = False, diagnostics: bool = False,
@@ -375,7 +463,8 @@ def _with_images(result, media, *, cwd, image_root=None, keep_core=False, full_r
     def package(payload, attachments=()):
         # FastMCP pretty-prints bare dicts. Budgeted text must use the same
         # serialization we measured, even when no image blocks are attached.
-        if attachments or payload.get("delivery", {}).get("scope") == "complete_response":
+        if (attachments or payload.get("delivery", {}).get("scope") == "complete_response"
+                or payload.get("delivery", {}).get("scope") == "geometry_search"):
             return CallToolResult(content=[TextContent(type="text", text=json.dumps(payload)), *attachments],
                                   structuredContent=payload)
         return payload
@@ -404,6 +493,8 @@ def _with_images(result, media, *, cwd, image_root=None, keep_core=False, full_r
         with cache_lease(paths[0].parent.parent, layout=layout, protect=paths) as cache:
             cache.validate(paths, declared)
             for path, item in zip(paths, media):
+                if result.get("operation") == "geometry_search":
+                    cache.validate([path], item["retention"])
                 png = path.read_bytes()
                 if hashlib.sha256(png).hexdigest() != item["sha256"]:
                     raise ValueError("Image changed before attachment; retry the image request.")
@@ -411,6 +502,18 @@ def _with_images(result, media, *, cwd, image_root=None, keep_core=False, full_r
                     raise ValueError("Inspection image is not a PNG; retry the image request.")
                 attachments.append(ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii")))
     except (OSError, ValueError) as exc:
+        if result.get("operation") == "geometry_search":
+            from agentcad.inspection_delivery import estimate, RESERVE
+            result = {**result, "media": [], "image_delivery": {
+                "status": "failed", "attached": 0, "requested": len(media), "message": str(exc)[:160]}}
+            audit = result["delivery"]
+            audit.update(images_returned=0, images_omitted=len(media), estimated_image_tokens=0,
+                         image_omission_reason="image_delivery_failed")
+            for _ in range(4):
+                audit["estimated_text_tokens"] = estimate(result)
+            limit = audit["limits"]["text_tokens"]
+            audit["budget_satisfied"] = limit is None or audit["estimated_text_tokens"] + RESERVE <= limit
+            return package(result)
         if keep_core and result.get("core", {}).get("status") == "success":
             action = ["agentcad", "inspect", result["outputs"]["step"], "--report"]
             if full_response:
@@ -617,6 +720,12 @@ def run(
     include incomplete geometry validation. ready requires every deliverable
     gate to pass; it does not establish task intent or edit preservation.
 
+    show_regions(sketch_regions(...)) in the script adds labeled region map
+    PNGs under `regions`; a script with only show_regions() is a sketch-only
+    run (sketch_only: true, no STEP, current unchanged). Read a saved map
+    later with inspect(file=<regions.<map>.json>, entity_id="region_vN_MAP_I",
+    image=True): no rerun, no new version.
+
     Args:
         script: Path to the Python CAD script.
         cwd: Source project directory (or a subdirectory).
@@ -693,7 +802,55 @@ def run_status(idempotency_key: str, cwd: str, build_dir: str | None = None,
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+def _workspace_images(references, delivery_dir, *, cwd):
+    """Keep workspace copy failures separate from the CAD operation outcome."""
+    from agentcad.image_delivery import ImageDeliveryError, deliver_png
+
+    files = []
+    for reference in references:
+        source = reference['source_path']
+        arguments = {'file': source, 'sha256': reference['sha256'],
+                     'delivery_dir': delivery_dir, 'cwd': cwd}
+        try:
+            files.append({**reference, **deliver_png(source, reference['sha256'], delivery_dir)})
+        except ImageDeliveryError as exc:
+            files.append({**reference, 'status': 'failed', 'delivered_path': None,
+                          'reason': exc.reason, 'message': str(exc),
+                          'retry': {'tool': 'deliver_image', 'arguments': arguments}})
+    successes = sum(row['status'] != 'failed' for row in files)
+    return {'status': ('no_images' if not files else 'copied' if successes == len(files)
+                       else 'partial' if successes else 'failed'),
+            'directory': delivery_dir, 'files': files,
+            'display_status': 'not_verified',
+            'presentation': 'Use the delivered_path with the client-supported file presentation. Copied bytes do not establish that a link opens or displays inline. Do not invent a sandbox: URI for a Mac filesystem path.'}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True))
+def deliver_image(file: str, sha256: str, delivery_dir: str, cwd: str) -> dict:
+    """Deliver an existing saved PNG to the current chat's shared workspace.
+
+    Retry this tool with the same file and SHA-256 after a copy failure, or to
+    show an image again. It performs no CAD work or image regeneration. Source
+    bytes must still exist and match sha256; expired Inspect artifacts fail.
+    file is an absolute returned image path, or relative to cwd. delivery_dir
+    must be an existing absolute directory supplied by the client for THIS
+    chat and writable on the MCP server filesystem. The agent passes it as an
+    explicit argument; no automatic host injection or remembered path exists.
+    Deterministic filenames reuse verified copies without overwriting files.
+    Returns source_path, delivered_path, hash and copy outcome. The host must
+    separately verify that the final link opens; inline display is another
+    check. Never fabricate a sandbox: URL for a local Mac path. Remote/client
+    filesystems are not automatically shared. Import/cloud tools are unchanged.
+    """
+    source = str(Path(os.path.abspath(Path(cwd) / file)))
+    reference = {'source_path': source, 'sha256': sha256, 'mime_type': 'image/png'}
+    delivery = _workspace_images([reference], delivery_dir, cwd=cwd)
+    failed = delivery['status'] == 'failed'
+    return {'command': 'deliver_image', 'status': 'error' if failed else 'success',
+            'workspace_delivery': delivery, '_exit_code': 1 if failed else 0}
+
+
+@mcp.tool(meta=image_ui.TOOL_META)
 def render(
     step_file: str,
     view: str,
@@ -704,8 +861,12 @@ def render(
     no_fit: bool = False,
     build_dir: str | None = None,
     highlight: str | None = None,
+    delivery_dir: str | None = None,
 ) -> dict:
     """Render PNG views of an existing STEP file.
+
+    MCP Apps-capable clients receive a viewer for the saved views automatically.
+    Use the attached viewer for the human; do not fabricate Markdown image URLs.
 
     Args:
         step_file: Path to the STEP file.
@@ -718,6 +879,13 @@ def render(
         focus: Camera focus point as x,y,z.
         no_fit: Skip FitAll (requires focus).
         highlight: Use "validation" to mark failing edges/vertices in red and return the report.
+        delivery_dir: Optional existing absolute workspace supplied by the client
+            for the current chat, shared with this local MCP process. Copies
+            each finished PNG and returns both paths and hashes. The agent
+            passes this explicitly; no host injection or directory discovery.
+            Copy status does not establish final-link or inline display success.
+            Retry existing image_artifacts with deliver_image, without rendering
+            again. Do not invent sandbox: URLs for Mac filesystem paths.
     """
     args = ["render", step_file, "--view", view]
     if highlight is not None:
@@ -730,7 +898,33 @@ def render(
         args.extend(["--focus", focus])
     if no_fit:
         args.append("--no-fit")
-    return _invoke(_build_args(args, build_dir), cwd=cwd)
+    result = _invoke(_build_args(args, build_dir), cwd=cwd)
+    if result.get('status') == 'success' and result.get('renders'):
+        from agentcad.image_delivery import ImageDeliveryError, image_reference
+
+        references, failures = [], []
+        for name, path in result['renders'].items():
+            source = str(Path(os.path.abspath(Path(cwd) / path)))
+            try:
+                references.append({**image_reference(source), 'view': name})
+            except ImageDeliveryError as exc:
+                failures.append({'view': name, 'source_path': source, 'status': 'failed',
+                                 'delivered_path': None, 'reason': exc.reason, 'message': str(exc)})
+        result['image_artifacts'] = references
+        if failures:
+            result['image_artifact_errors'] = failures
+        if delivery_dir is not None:
+            delivery = _workspace_images(references, delivery_dir, cwd=cwd)
+            if failures:
+                delivery['files'].extend(failures)
+                copied = any(row['status'] in {'copied', 'reused'} for row in delivery['files'])
+                delivery['status'] = 'partial' if copied else 'failed'
+            result['workspace_delivery'] = delivery
+    if image_ui.supported(mcp):
+        attachments, descriptors, errors = image_ui.render_attachments(result.get('image_artifacts', []))
+        return image_ui.present(result, operation='render', attachments=attachments,
+                                descriptors=descriptors, errors=[*result.get('image_artifact_errors', []), *errors])
+    return result
 
 
 @mcp.tool()
@@ -802,7 +996,7 @@ def measure(
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(meta=image_ui.TOOL_META)
 def inspect(
     file: str,
     cwd: str,
@@ -835,11 +1029,29 @@ def inspect(
     vision_profile: dict[str, Any] | None = None,
     full_response: bool = False,
     experimental_inspect: bool = False,
+    delivery_dir: str | None = None,
+    experimental_geometry_search: bool = False,
+    query: dict[str, Any] | None = None,
+    search_snapshot: str | None = None,
+    cursor: str | None = None,
+    search_id: str | None = None,
+    page_size: int = 10,
+    search_images: int = 10,
 ) -> Any:
     """Inspect topology of a STEP file (solids, shells, faces, edges, validity).
 
     Typed IDs, images, reports, jobs, snapshots and artifact-byte retrieval are
     available without opt-in. experimental_inspect is an ignored compatibility input.
+    MCP Apps-capable clients display attached images in the tool's viewer;
+    do not replace it with Markdown image/file links. Existing report image
+    budgets still apply. A successful tool call does not prove human display.
+    Exact search requires experimental_geometry_search=true on every call.
+    query={"kind":"face","where":{"surface_type":"plane"}} starts a search;
+    returned page.next and candidate_manifest.retrieve actions pin its results.
+    See agentcad docs inspect and docs/geometry-search.md for filter schemas.
+    search_images=0 omits images; page_size defaults to 10 (maximum 100).
+    search_snapshot replays the first page; cursor continues it; search_id
+    retrieves one match from that snapshot. Retained pages do no CAD work.
 
     Args:
         file: Path to the STEP file.
@@ -850,8 +1062,10 @@ def inspect(
         summary: Include compact face/edge clusters.
         limit: Optional maximum records per ID list and IDs per summary cluster.
         no_limit: Return complete ID lists. Can be very large.
-        entity_id: Retrieve one typed ID from an imported or run-generated baseline's geometry manifest.
-        image: Return a labeled four-view PNG attachment plus its JSON record.
+        entity_id: Retrieve one typed ID from an imported or run-generated baseline's geometry manifest,
+            or one region (region_vN_MAP_I) when file is a saved regions/<map>.json from show_regions().
+        image: Return a labeled four-view PNG attachment plus its JSON record; for a region map,
+            the saved full map PNG (image.scope = full_map).
         isolate: Show only the selected entity; requires image and entity_id.
         report: Return nested inspection plus a whole-response delivery audit,
             defaulting to 2000 estimated text tokens, and ranked image samples.
@@ -896,8 +1110,36 @@ def inspect(
         full_response: Skip whole-response compaction; a plain report has its
             previous flat shape. Report preparation limits still apply. Cannot
             combine with caller budgets. Harmless for already-unbounded ID lookups.
+        delivery_dir: With image=True, copy the finished PNG to an existing
+            absolute directory supplied by the client for the current chat.
+            The agent passes this explicitly, not through automatic host injection.
+            The MCP process must share that filesystem and be allowed to write.
+            Keeps the model's PNG attachment and returns source/delivered paths,
+            hash, and a separate workspace_delivery outcome. Retry the saved
+            PNG through deliver_image without rerunning inspection. Reports,
+            jobs, snapshots and raw artifact retrieval use deliver_image after
+            obtaining a saved PNG; delivery_dir only supports image=True here.
+            A copy does not prove that the client opens or displays the image.
     """
+    if delivery_dir is not None and (not image or report or artifact is not None or job_id is not None or background or response_snapshot is not None):
+        return {'command': 'inspect', 'status': 'error', '_exit_code': 1,
+                'reason': 'invalid_workspace_delivery_mode',
+                'message': 'delivery_dir requires a direct image=True request. Deliver saved report/job/artifact PNGs with deliver_image and their SHA-256.'}
     args = ["inspect", file]
+    if experimental_geometry_search:
+        args.append("--experimental-geometry-search")
+    if query is not None:
+        args.extend(["--query", json.dumps(query)])
+    if search_snapshot is not None:
+        args.extend(["--search-snapshot", search_snapshot])
+    if cursor is not None:
+        args.extend(["--cursor", cursor])
+    if search_id is not None:
+        args.extend(["--search-id", search_id])
+    if page_size != 10:
+        args.extend(["--page-size", str(page_size)])
+    if search_images != 10:
+        args.extend(["--search-images", str(search_images)])
     if experimental_inspect:
         args.append("--experimental-inspect")
     if artifact is not None:
@@ -948,12 +1190,23 @@ def inspect(
     append_options(args, dict(context_window=context_window, response_budget=response_budget,
                              response_text_budget=response_text_budget, image_budget=image_budget, vision_profile=vision_profile))
     result = _invoke(_build_args(args, build_dir), cwd=cwd)
+    if "region_map" in result:
+        return _with_region_map_image(result, cwd=cwd)
     report_payload = result.get("inspection", result)
     media = report_payload.get("media", []) if report else []
+    if result.get("operation") == "geometry_search":
+        media = result.get("media", [])
     if image and result.get("image", {}).get("status") == "success":
         media = [{"png": result["image"]["png"], "sha256": result["image"]["png_sha256"]}]
-    return _with_images(result, media, cwd=cwd,
-                        image_root=report_payload["inventory"]["image_root"] if report and media else None)
+        if delivery_dir is not None:
+            source = str(Path(os.path.abspath(Path(cwd) / result['image']['png'])))
+            reference = {'source_path': source, 'sha256': result['image']['png_sha256'], 'mime_type': 'image/png'}
+            result['workspace_delivery'] = _workspace_images([reference], delivery_dir, cwd=cwd)
+    packaged = _with_images(result, media, cwd=cwd,
+                            image_root=report_payload["inventory"]["image_root"] if report and media else None)
+    if image_ui.supported(mcp):
+        return image_ui.present(packaged, operation='inspect', descriptors=media)
+    return packaged
 
 
 @mcp.tool()
