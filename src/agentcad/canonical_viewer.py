@@ -15,15 +15,31 @@ from agentcad import project_viewer as live
 from agentcad.project import ProjectLayout, get_project
 
 
+def validate_project_for_view() -> ProjectLayout:
+    """Validate an existing or configured build root before writing any files.
+
+    Raises ``ProjectError`` for uninitialized ``--build-dir`` / configured
+    overrides or corrupt/foreign manifests without creating directories.
+    """
+    layout = get_project()
+    if layout.manifest_path.exists():
+        layout.read_manifest()
+        return layout
+    if layout.configured:
+        raise layout.missing_manifest()
+    return layout
+
+
 def ensure_project_for_view() -> tuple[ProjectLayout, bool]:
     """Return the active project layout, bootstrapping a manifest if absent.
 
-    Reuses an existing project untouched. When invoked in an uninitialized
-    workspace, verifies writability and initializes the project once on behalf
-    of the user/agent so the live viewer and persistent comments work on the
-    first command.
+    Reuses an existing project after validating its manifest. Respects
+    explicit ``--build-dir`` / configured ``agentcad.toml`` overrides by
+    raising ``missing_manifest()`` (with ``use_existing_project`` recovery)
+    rather than silently creating a rogue project and splitting comments.
+    Auto-bootstraps only when no project or configured build dir exists yet.
     """
-    layout = get_project()
+    layout = validate_project_for_view()
     if layout.manifest_path.exists():
         return layout, False
     layout.preflight()
@@ -89,6 +105,7 @@ def build_viewer_context(
     version: int | str | None = None,
     revision_id: str | None = None,
     receipt_sha256: str | None = None,
+    view_id: str | None = None,
     source: str | None = None,
     models: dict | None = None,
     live_url: str | None = None,
@@ -103,7 +120,10 @@ def build_viewer_context(
             except Exception:
                 pass
         resolved_live_url = live.live_project_url(
-            Path(root), revision_id=revision_id
+            Path(root),
+            view_id=view_id,
+            revision_id=revision_id,
+            version=version if kind == "version" else None,
         )
     context: dict = {"kind": kind}
     if version is not None:

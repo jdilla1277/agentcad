@@ -439,6 +439,7 @@ def view_parts(
     diff_side_png = _existing_file(version_dir / "diff_side.png")
     diff_overlay_png = _existing_file(version_dir / "diff_overlay.png")
     diff_volume_png = _existing_file(version_dir / "diff_volume.png")
+    view_id = live.make_view_id()
     _render_unified(
         html_path,
         glb_a=glb_path,
@@ -456,7 +457,9 @@ def view_parts(
             label=version_label,
             kind="parts_view",
             version=version_num,
+            view_id=view_id,
             models={"a": {"version": version_num, "label": version_label}},
+            ensure_live_url=True,
         ),
     )
 
@@ -466,6 +469,7 @@ def view_parts(
         html_path,
         label=viewer_label,
         kind="parts_view",
+        view_id=view_id,
         metadata={"version": version_num, "version_label": version_label},
         open_browser=open_browser,
     )

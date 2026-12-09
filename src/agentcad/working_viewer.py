@@ -44,7 +44,7 @@ def use_standard(root):
             atomic_write_json(live.project_record(token), record)
 
 
-def prepare(root, revision):
+def prepare(root, revision, *, ensure_live_url=False):
     """Publish a complete immutable HTML/GLB pair, never a partial render."""
     from agentcad.commands.view import _render_unified
     from agentcad.export import export_glb
@@ -100,6 +100,7 @@ def prepare(root, revision):
                                 "label": revision_label,
                             }
                         },
+                        ensure_live_url=ensure_live_url,
                     ),
                 )
                 # Detect changed source/geometry/check dependencies before any
@@ -413,11 +414,12 @@ def finish_response(payload):
         return payload
     ctx.meta["working_viewer_handled"] = True
     try:
-        prepare(attempt.store.root, attempt.revision_id)
+        open_browser = bool(ctx.params.get("open_view", False))
+        prepare(attempt.store.root, attempt.revision_id, ensure_live_url=open_browser)
         result = reference(
             attempt.store.root,
             attempt.revision_id,
-            open_browser=ctx.params.get("open_view", False),
+            open_browser=open_browser,
         )
         result["opened"] = bool(
             result.get("opened") or (payload.get("project_viewer") or {}).get("opened")

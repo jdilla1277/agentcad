@@ -129,6 +129,7 @@ let current = null, pending = null, latestState = null, reconnecting = false;
 let restoreWarning = '';
 let pinnedRevision = new URL(location.href).searchParams.get('revision');
 let pinnedView = new URL(location.href).searchParams.get('view');
+let pinnedVersion = new URL(location.href).searchParams.get('version');
 let evidenceKey = null;
 let evidenceInFlight = null, evidenceSequence = 0;
 function acceptedIdentity(value) {
@@ -238,6 +239,15 @@ function showStatus() {
     status.classList.toggle('warning', reconnecting || Boolean(restoreWarning));
     return;
   }
+  if (pinnedVersion) {
+    latestBuildLink.hidden = !latestState?.latest_build || latestState.latest_build.version === Number(pinnedVersion);
+    if (!latestBuildLink.hidden) latestBuildLink.href = location.pathname;
+    const item = current || latestState?.pinned_version;
+    const label = item ? `Showing v${item.version} · ${item.label}` : `Loading v${pinnedVersion}…`;
+    status.textContent = label + (reconnecting ? ' — Disconnected; reconnecting…' : ' — Pinned version') + restoreWarning;
+    status.classList.toggle('warning', reconnecting || Boolean(restoreWarning));
+    return;
+  }
   latestBuildLink.hidden = true;
   const attempt = latestState?.attempt;
   const failed = attempt && attempt.status !== 'success';
@@ -309,13 +319,15 @@ async function poll() {
   try {
     const requestedPin = pinnedRevision;
     const requestedView = pinnedView;
+    const requestedVersion = pinnedVersion;
     const query = 'state?client=' + client
       + (requestedView ? '&view=' + encodeURIComponent(requestedView) : '')
-      + (!requestedView && requestedPin ? '&revision=' + encodeURIComponent(requestedPin) : '');
+      + (!requestedView && requestedVersion ? '&version=' + encodeURIComponent(requestedVersion) : '')
+      + (!requestedView && !requestedVersion && requestedPin ? '&revision=' + encodeURIComponent(requestedPin) : '');
     const response = await fetch(query, {cache:'no-store', signal:AbortSignal.timeout(4000)});
     if (!response.ok) throw new Error('unavailable');
     const result = await response.json();
-    if (requestedPin !== pinnedRevision || requestedView !== pinnedView) throw new Error('Selection changed; retrying');
+    if (requestedPin !== pinnedRevision || requestedView !== pinnedView || requestedVersion !== pinnedVersion) throw new Error('Selection changed; retrying');
     latestState = result; reconnecting = false;
     const latest = latestState.latest;
     if (pending && latest && pending.artifact !== latest.artifact) discardPending('');

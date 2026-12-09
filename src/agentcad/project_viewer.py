@@ -125,10 +125,12 @@ def publish(root: Path, version_dir: Path, *, started_ns: int) -> bool:
         record = read_json(project_record(token), {"root": str(root), "versions": {}})
         number = int(meta["version"])
         record["versions"][str(number)] = str(version_dir / "viewer.html")
+        record.setdefault("version_labels", {})[str(number)] = meta["label"]
         latest = record.get("latest", {})
         if number >= latest.get("version", 0):
             record["latest"] = {"version": number, "label": meta["label"],
                                 "artifact": f"artifacts/{number}/viewer.html"}
+            record["active"] = dict(record["latest"])
         if started_ns >= record.get("attempt", {}).get("started_ns", 0):
             record["attempt"] = {"status": "success", "label": meta["label"],
                                  "started_ns": started_ns, "finished_at": time.time()}
@@ -253,11 +255,17 @@ def _write_view_bytes(target: Path, data: bytes) -> None:
         raise
 
 
+def make_view_id() -> str:
+    """Return a unique canonical view id safe for HTTP routes and filenames."""
+    return f"v_{secrets.token_hex(8)}"
+
+
 def live_project_url(
     root: Path,
     *,
     view_id: str | None = None,
     revision_id: str | None = None,
+    version: int | str | None = None,
     create_config: bool = False,
 ) -> str | None:
     """Return the saved loopback project URL if a port has been configured."""
@@ -275,6 +283,8 @@ def live_project_url(
         url += f"?view={view_id}"
     elif revision_id:
         url += f"?revision={revision_id}"
+    elif version is not None:
+        url += f"?version={version}"
     return url
 
 
@@ -286,6 +296,7 @@ def publish_view(
     kind: str = "view",
     view_id: str | None = None,
     metadata: dict | None = None,
+    activate: bool = True,
 ) -> dict:
     """Publish a canonical view HTML under ``<root>/.agentcad/views/``."""
     root = Path(root).resolve()
@@ -323,6 +334,8 @@ def publish_view(
         record = read_json(project_record(token), {"root": str(root), "versions": {}})
         record.setdefault("views", {})[resolved_id] = item
         record["last_view"] = item
+        if activate:
+            record["active"] = item
         atomic_write_json(project_record(token), record)
     return item
 
@@ -333,8 +346,9 @@ def open_view(
     open_browser,
     *,
     launch_browser: bool = True,
+    pinned: bool = False,
 ) -> dict:
-    """Open a registered canonical view in the live loopback project viewer."""
+    """Open or reuse the live loopback project viewer for a registered view."""
     root = Path(root).resolve()
     token = project_token(root)
     record = read_json(project_record(token), {})
@@ -342,23 +356,36 @@ def open_view(
     if not item:
         raise ViewerUnavailable(f"Unknown canonical view '{view_id}'.")
     config = ensure_service()
-    url = f"http://127.0.0.1:{config['port']}/projects/{token}/?view={view_id}"
-    direct_url = (
-        f"http://127.0.0.1:{config['port']}/projects/{token}/{item['artifact']}"
-    )
+    base_url = f"http://127.0.0.1:{config['port']}/projects/{token}/"
+    pinned_url = f"{base_url}?view={view_id}"
+    direct_url = f"{base_url}{item['artifact']}"
+    use_pinned = bool(pinned or record.get("experimental_changes"))
+    url = pinned_url if use_pinned else base_url
     opened = False
+    reused = False
     if launch_browser:
-        opened = open_browser(url) is not False
+        if use_pinned:
+            opened = open_browser(url) is not False
+        else:
+            claim = request(config, "open", {"project": token})
+            reused = bool(claim["reused"])
+            if not reused:
+                try:
+                    opened = open_browser(url) is not False
+                finally:
+                    if not opened:
+                        request(config, "release", {"project": token})
     return {
         "url": url,
         "canonical_url": url,
+        "pinned_url": pinned_url,
         "direct_url": direct_url,
         "view_id": view_id,
         "kind": item.get("kind", "view"),
         "label": item.get("label"),
         "comments_enabled": True,
         "opened": opened,
-        "reused": False,
+        "reused": reused,
     }
 
 
@@ -371,6 +398,7 @@ def handoff_view(
     view_id: str | None = None,
     metadata: dict | None = None,
     open_browser: bool = True,
+    pinned: bool = False,
 ) -> dict:
     """Best-effort canonical publish + live HTTP handoff for view/diff/parts."""
     from agentcad.commands.view import _open_browser
@@ -383,12 +411,14 @@ def handoff_view(
             kind=kind,
             view_id=view_id,
             metadata=metadata,
+            activate=not pinned,
         )
         return open_view(
             root,
             item["view_id"],
             _open_browser,
             launch_browser=open_browser,
+            pinned=pinned,
         )
     except Exception as exc:
         return {

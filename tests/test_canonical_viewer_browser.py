@@ -175,29 +175,83 @@ def test_view_loose_step_parts_view_and_offline_snapshot_handoff(
             assert listed["count"] == 1
             assert "scoop resting notch" in listed["comments"][0]["text"]
 
-            # 2. `agentcad parts view` also opens in the canonical live viewer with comments enabled.
+            # 2. Running `agentcad run` reuses the SAME open live tab (reused=True) and swaps
+            #    automatically from the viewed STEP to v1 without leaving the user stuck on the old preview.
             (isolated_dir / "assembly.py").write_text(
                 'show_object(Box(30, 20, 6), id="base", name="Base")\n'
                 'show_object(Pos(0, 0, 6) * Box(12, 12, 8), id="lid", name="Lid")\n'
             )
-            _invoke(runner, "run", "assembly.py", "--label", "assy", "--no-preview", "--no-diff", "--no-daemon")
-            parts_view = _invoke(runner, "parts", "view", "assy", "--isolate", "lid", "--ghost-rest", "--no-open")
-            assert parts_view["url"].startswith("http://127.0.0.1:")
-            page.goto(parts_view["url"])
+            v1 = _invoke(runner, "run", "assembly.py", "--label", "assy", "--no-preview", "--no-diff", "--no-daemon")
+            assert v1["project_viewer"]["reused"] is True
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('Showing v1 · assy')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            assert frame.locator("#comment-toggle-btn").is_enabled()
+
+            # 3. `agentcad parts view` ALSO reuses the same live tab and preserves its isolated part state.
+            parts_view = _invoke(runner, "parts", "view", "assy", "--isolate", "lid", "--ghost-rest")
+            assert parts_view["url"] == viewed["url"]
+            assert parts_view["project_viewer"]["reused"] is True
+            assert parts_view["project_viewer"]["opened"] is False
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('assy parts')",
+                timeout=60000,
+            )
             frame = _wait_for_active_frame(page)
             assert frame.locator("#comment-toggle-btn").is_enabled()
             assert frame.evaluate("window.agentcadViewer.reviewDebugState().enabled") is True
+            state = frame.evaluate("window.agentcadViewer.debugState()")
+            parts_by_id = {p["id"]: p for p in state["parts"]}
+            assert parts_by_id["lid"]["isolated"] is True
+            assert state["ghost_rest"] is True
 
-            # 3. Opening the offline `file://` snapshot in a standalone tab shows the offline banner + live link.
+            # Build v2 so latest_build advances beyond v1 and parts_view.
+            (isolated_dir / "assembly.py").write_text(
+                'show_object(Box(50, 25, 8), id="base", name="Base")\n'
+                'show_object(Pos(0, 0, 8) * Box(14, 14, 10), id="lid", name="Lid")\n'
+            )
+            _invoke(runner, "run", "assembly.py", "--label", "assy-v2", "--no-preview", "--no-diff", "--no-daemon")
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('Showing v2 · assy-v2')",
+                timeout=60000,
+            )
+
+            # 4. Opening the offline `file://` snapshot in a standalone tab shows the offline banner
+            #    and its live link preserves the exact view/version context (?view= / ?version=1),
+            #    even after v2 has become latest.
             snapshot_page = browser.new_page(viewport={"width": 1400, "height": 900})
             snapshot_errors = []
             snapshot_page.on("pageerror", lambda err: snapshot_errors.append(str(err)))
-            snapshot_page.goto(snapshot_url)
+            snapshot_page.goto(parts_view["snapshot_url"])
             snapshot_page.wait_for_selector("#offline-snapshot-banner.visible", timeout=15000)
             assert snapshot_page.locator("#comment-toggle-btn").is_disabled()
             assert "Offline snapshot" in (snapshot_page.locator("#comment-toggle-btn").get_attribute("title") or "")
-            live_href = snapshot_page.locator("#offline-live-link").get_attribute("href")
-            assert live_href and live_href.startswith("http://127.0.0.1:")
+            parts_live_href = snapshot_page.locator("#offline-live-link").get_attribute("href")
+            assert parts_live_href == parts_view["project_viewer"]["pinned_url"]
+            assert "?view=" in parts_live_href
+            snapshot_page.goto(parts_live_href)
+            snapshot_page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('assy parts')",
+                timeout=60000,
+            )
+            pinned_frame = _wait_for_active_frame(snapshot_page)
+            pinned_state = pinned_frame.evaluate("window.agentcadViewer.debugState()")
+            assert {p["id"]: p for p in pinned_state["parts"]}["lid"]["isolated"] is True
+
+            # Verify v1 offline snapshot opens pinned ?version=1 (not v2).
+            v1_snapshot_page = browser.new_page(viewport={"width": 1400, "height": 900})
+            v1_snapshot_page.goto((isolated_dir / v1["viewer"]).as_uri())
+            v1_snapshot_page.wait_for_selector("#offline-snapshot-banner.visible", timeout=15000)
+            v1_live_href = v1_snapshot_page.locator("#offline-live-link").get_attribute("href")
+            assert v1_live_href and v1_live_href.endswith("?version=1")
+            v1_snapshot_page.goto(v1_live_href)
+            v1_snapshot_page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('Showing v1 · assy')",
+                timeout=60000,
+            )
+            v1_snapshot_page.close()
             snapshot_page.close()
             assert not snapshot_errors
             assert not errors

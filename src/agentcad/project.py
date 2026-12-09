@@ -360,7 +360,7 @@ def project_options(function):
         if kwargs.get("dry_run") or (name in {"run", "restore", "repair"} and kwargs.get("request_status")):
             writes = False
             ctx.meta["project_dry_run"] = True
-        if name in {"run", "context", "recover", "parts"} or (
+        if name in {"run", "context", "recover", "parts", "view"} or (
             name == "import" and not initialize
         ):
             if layout.configured:

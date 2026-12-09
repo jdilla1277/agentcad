@@ -119,7 +119,18 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "state":
                 query = parse_qs(urlsplit(self.path).query)
                 client = query.get("client", [""])[0]
-                if re.fullmatch(r"[a-zA-Z0-9-]{1,64}", client):
+                view_id = query.get("view", [None])[0]
+                version_param = query.get("version", [None])[0]
+                revision = query.get("revision", [None])[0]
+                # Only unpinned live-following tabs count as reusable clients for /open.
+                # Pinned ?view=, ?version=, and ?revision= tabs stay fixed and must not
+                # block new builds or views from opening a live-following tab.
+                is_pinned = (
+                    view_id is not None
+                    or version_param is not None
+                    or revision is not None
+                )
+                if not is_pinned and re.fullmatch(r"[a-zA-Z0-9-]{1,64}", client):
                     with self.server.guard:
                         now = time.time()
                         clients = self.server.clients.setdefault(token, {})
@@ -127,7 +138,6 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.clients[token] = {key: seen for key, seen in clients.items() if now - seen < 90}
                         self.server.claims.pop(token, None)
                         self.server.persist_clients()
-                view_id = query.get("view", [None])[0]
                 if view_id is not None:
                     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", view_id):
                         self.reply(400, {"error": "Invalid canonical view id"})
@@ -143,9 +153,34 @@ class Handler(BaseHTTPRequestHandler):
                         "attempt": record.get("attempt"),
                     })
                     return
-                latest_item = record.get("latest") or record.get("last_view")
-                result = {"latest": latest_item, "attempt": record.get("attempt")}
-                revision = query.get("revision", [None])[0]
+                if version_param is not None:
+                    if not re.fullmatch(r"\d+", version_param):
+                        self.reply(400, {"error": "Invalid version number"})
+                        return
+                    if version_param not in (record.get("versions") or {}):
+                        self.reply(404, {"error": "Unknown viewer"})
+                        return
+                    label = (record.get("version_labels") or {}).get(version_param)
+                    if not label and (record.get("latest") or {}).get("version") == int(version_param):
+                        label = record["latest"].get("label")
+                    version_item = {
+                        "version": int(version_param),
+                        "label": label or f"v{version_param}",
+                        "artifact": f"artifacts/{version_param}/viewer.html",
+                    }
+                    self.reply(200, {
+                        "latest": version_item,
+                        "pinned_version": version_item,
+                        "latest_build": record.get("latest"),
+                        "attempt": record.get("attempt"),
+                    })
+                    return
+                latest_item = record.get("active") or record.get("latest") or record.get("last_view")
+                result = {
+                    "latest": latest_item,
+                    "latest_build": record.get("latest"),
+                    "attempt": record.get("attempt"),
+                }
                 if record.get("experimental_changes") or (revision and record.get("working_snapshots")):
                     from agentcad.working_viewer import state
                     if revision is not None and not re.fullmatch(r"r_[a-f0-9]{32}", revision):

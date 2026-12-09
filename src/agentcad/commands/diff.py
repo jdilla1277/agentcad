@@ -529,11 +529,13 @@ def _add_visual_response(
     label_a = recorded_a["label"] if recorded_a and recorded_a.get("label") else None
     label_b = recorded_b["label"] if recorded_b and recorded_b.get("label") else None
     diff_label = f"{label_a or glb_a.name} vs {label_b or glb_b.name}"
+    view_id = live.make_view_id()
     diff_context = build_viewer_context(
         root=layout.build_root,
         label=diff_label,
         kind="diff",
         version=recorded_b["version"] if recorded_b else None,
+        view_id=view_id,
         models={
             "a": {
                 "version": recorded_a["version"] if recorded_a else None,
@@ -546,6 +548,7 @@ def _add_visual_response(
                 "source": layout.response_path(Path(step_b)),
             },
         },
+        ensure_live_url=True,
     )
 
     with phase_recorder.observe("viewer_generation"):
@@ -570,6 +573,7 @@ def _add_visual_response(
         html_path,
         label=diff_label,
         kind="diff",
+        view_id=view_id,
         metadata={"mode": mode},
         open_browser=True,
     )

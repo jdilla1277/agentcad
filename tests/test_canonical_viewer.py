@@ -46,20 +46,22 @@ def test_view_auto_initializes_once_and_routes_through_live_http(runner, isolate
         assert data["project_initialized"] is True
         assert (isolated_dir / "agentcad.json").is_file()
         assert data["url"].startswith("http://127.0.0.1:")
-        assert "?view=" in data["url"]
+        assert "?view=" not in data["url"]
+        assert "?view=" in data["project_viewer"]["pinned_url"]
         assert data["snapshot_url"].startswith("file://")
         assert data["project_viewer"]["comments_enabled"] is True
         assert data["viewer_capabilities"]["canonical"] is True
         assert data["viewer_capabilities"]["comments_enabled"] is True
         assert opened[-1] == data["url"]
 
-        # Direct HTTP view artifact is served and carries live_url for offline fallback.
+        # Direct HTTP view artifact is served and carries exact ?view= live_url for offline fallback.
         direct_url = data["project_viewer"]["direct_url"]
+        pinned_url = data["project_viewer"]["pinned_url"]
         with _http_get(direct_url) as resp:
             assert resp.status == 200
             html = resp.read().decode("utf-8")
         assert "offline-snapshot-banner" in html
-        assert "http://127.0.0.1:" in html
+        assert pinned_url in html
 
         # Second view reuses the existing initialized project without re-initializing.
         second = runner.invoke(cli, ["view", str(step)])
@@ -216,5 +218,99 @@ def test_retained_revision_view_returns_canonical_url_and_review_context(runner,
         )
         assert addressed.exit_code == 0, addressed.output
         assert json.loads(addressed.stdout)["comment"]["addressed_in"] == revision_id
+    finally:
+        live.stop_service()
+
+
+def test_view_respects_build_dir_recovery_and_corrupt_manifest(runner, isolated_dir, monkeypatch):
+    """`ensure_project_for_view()` must not bypass --build-dir recovery or ignore corrupt manifests."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    assert runner.invoke(cli, ["init", "--name", "real-project", "--no-agent-setup"]).exit_code == 0
+    step = _make_step(isolated_dir / "part.step")
+
+    # Mistaken --build-dir must fail with build_root_not_initialized + use_existing_project recovery
+    # and must NOT create a rogue manifest or split review store.
+    mistaken = isolated_dir / "mistaken"
+    res = runner.invoke(cli, ["view", str(step), "--build-dir", str(mistaken)])
+    assert res.exit_code == 1
+    err = json.loads(res.stdout)
+    assert err["reason"] == "build_root_not_initialized"
+    assert err["recovery"]["action"] == "use_existing_project"
+    assert not mistaken.exists()
+
+    # Corrupt manifest in the active project must fail with invalid_manifest.
+    (isolated_dir / "agentcad.json").write_text("{corrupt json", encoding="utf-8")
+    corrupt = runner.invoke(cli, ["view", str(step)])
+    assert corrupt.exit_code == 1
+    assert json.loads(corrupt.stdout)["reason"] == "invalid_manifest"
+
+
+def test_pinned_heartbeats_do_not_satisfy_open_and_unpinned_tabs_reuse(runner, isolated_dir, monkeypatch):
+    """Pinned ?view=/?version= heartbeats never satisfy /open; unpinned tabs reuse across view and run."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    step = _make_step(isolated_dir / "part.step")
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+    try:
+        first = runner.invoke(cli, ["view", str(step)])
+        assert first.exit_code == 0, first.output
+        data = json.loads(first.stdout)
+        view_id = data["project_viewer"]["view_id"]
+        token = live.project_token(isolated_dir)
+        port = live.service_status()["port"]
+
+        # Wait out the 5s open claim? Instead release claim explicitly by sending a pinned heartbeat
+        # after clearing claims via /release, then verify /open still returns reused=False.
+        config = live.configuration()
+        live.request(config, "release", {"project": token})
+        with _http_get(f"http://127.0.0.1:{port}/projects/{token}/state?client=pinned-client&view={view_id}") as resp:
+            assert resp.status == 200
+            state = json.loads(resp.read().decode("utf-8"))
+        assert state["pinned_view"]["view_id"] == view_id
+
+        # Pinned heartbeat must NOT count as a live-following client for /open.
+        claim_after_pinned = live.request(config, "open", {"project": token})
+        assert claim_after_pinned["reused"] is False
+        live.request(config, "release", {"project": token})
+
+        # Unpinned heartbeat MUST count as a live-following client for both open_view and open_project.
+        with _http_get(f"http://127.0.0.1:{port}/projects/{token}/state?client=live-client") as resp:
+            assert resp.status == 200
+            live_state = json.loads(resp.read().decode("utf-8"))
+        assert live_state["latest"]["view_id"] == view_id
+
+        second = runner.invoke(cli, ["view", str(step)])
+        assert second.exit_code == 0, second.output
+        second_data = json.loads(second.stdout)
+        assert second_data["project_viewer"]["reused"] is True
+        assert second_data["project_viewer"]["opened"] is False
+    finally:
+        live.stop_service()
+
+
+def test_initial_build_and_parts_view_offline_snapshots_embed_scoped_live_urls(runner, isolated_dir, monkeypatch):
+    """Fresh v1/viewer.html embeds ?version=1 live_url; parts view embeds ?view=<id> live_url."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "fresh-runtime"))
+    try:
+        assert runner.invoke(cli, ["init", "--name", "offline-links", "--no-agent-setup"]).exit_code == 0
+        (isolated_dir / "model.py").write_text(
+            'show_object(Box(30, 20, 6), id="base", name="Base")\n'
+            'show_object(Pos(0, 0, 6) * Box(12, 12, 8), id="lid", name="Lid")\n'
+        )
+        v1 = runner.invoke(cli, ["run", "model.py", "--label", "first", "--no-preview", "--no-diff", "--no-daemon"])
+        assert v1.exit_code == 0, v1.output
+        v1_data = json.loads(v1.stdout)
+        v1_html = (isolated_dir / v1_data["viewer"]).read_text(encoding="utf-8")
+        assert f"{v1_data['project_viewer']['url']}?version=1" in v1_html
+
+        parts_res = runner.invoke(
+            cli, ["parts", "view", "first", "--isolate", "lid", "--ghost-rest", "--no-open"]
+        )
+        assert parts_res.exit_code == 0, parts_res.output
+        parts_data = json.loads(parts_res.stdout)
+        pinned_url = parts_data["project_viewer"]["pinned_url"]
+        assert "?view=" in pinned_url
+        parts_html = (isolated_dir / parts_data["review_viewer"]).read_text(encoding="utf-8")
+        assert pinned_url in parts_html
     finally:
         live.stop_service()

@@ -3048,6 +3048,7 @@ def _run_impl(
             },
             **({"b": {"version": version_num, "label": label}} if prev_glb_path else {}),
         },
+        ensure_live_url=bool(open_view and not fast_path),
     )
     viewer_path = version_dir / "viewer.html"
     if not fast_path:

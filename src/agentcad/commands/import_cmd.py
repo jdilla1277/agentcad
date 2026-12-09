@@ -857,6 +857,7 @@ def _import_impl(file, label, init_flag, open_view, auto_diff, runtime,
             },
             **({"b": {"version": version_num, "label": label}} if prev_glb else {}),
         },
+        ensure_live_url=bool(open_view and glb_ok),
     )
     viewer_path = version_dir / "viewer.html"
     viewer_ok = False

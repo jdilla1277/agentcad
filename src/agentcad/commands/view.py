@@ -717,12 +717,15 @@ function restoreLiveState(state) {
     controls.update();
     controls.enableDamping = true;
   }
-  const ids = new Set(PARTS.map(p => p.id));
-  partState.hidden = new Set((state.hidden || []).filter(id => ids.has(id)));
-  partState.isolated = new Set((state.isolated || []).filter(id => ids.has(id)));
-  partState.selected = ids.has(state.selected) ? state.selected : null;
-  partState.ghostRest = Boolean(state.ghostRest);
+  if (!PART_REVIEW) {
+    const ids = new Set(PARTS.map(p => p.id));
+    partState.hidden = new Set((state.hidden || []).filter(id => ids.has(id)));
+    partState.isolated = new Set((state.isolated || []).filter(id => ids.has(id)));
+    partState.selected = ids.has(state.selected) ? state.selected : null;
+    partState.ghostRest = Boolean(state.ghostRest);
+  }
   applyPartState();
+  if (PART_REVIEW && partState.focus) focusPart(partState.focus);
   for (const item of state.overlay || []) {
     if (!['opacity-a', 'opacity-b', 'visible-a', 'visible-b'].includes(item.id)) continue;
     const el = document.getElementById(item.id);
@@ -4020,7 +4023,7 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
         if not with_measure and not with_validation:
             try:
                 from agentcad.working_viewer import prepare, reference
-                item = prepare(store.root, revision_id)
+                item = prepare(store.root, revision_id, ensure_live_url=True)
                 if item is None:
                     _error("This revision has no renderable geometry. Inspect its retained source and diagnostics; no older model was substituted.")
                 project = reference(store.root, revision_id, open_browser=True, pinned=True)
@@ -4075,16 +4078,18 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
         build_viewer_context,
         ensure_project_for_view,
         resolve_recorded_version_assets,
+        validate_project_for_view,
         viewer_capabilities,
         viewer_handoff_context,
     )
 
     if file_b is None:
+        if overlay:
+            _error("--overlay requires two files")
+        validate_project_for_view()
         glb_a, shape_a, err = _resolve_to_glb_and_shape(file)
         if err:
             _error(err)
-        if overlay:
-            _error("--overlay requires two files")
         layout, auto_initialized = ensure_project_for_view()
         recorded = None if retained_review else resolve_recorded_version_assets(layout, file)
         source_display = layout.response_path(Path(file))
@@ -4093,6 +4098,7 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
             if retained_review
             else (recorded["label"] if recorded and recorded.get("label") else glb_a.name)
         )
+        view_id = live.make_view_id()
         viewer_context = build_viewer_context(
             root=layout.build_root,
             label=label_a,
@@ -4104,6 +4110,7 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
                 if retained_review and retained_review.get("change_receipt")
                 else None
             ),
+            view_id=None if retained_review else view_id,
             source=source_display,
             ensure_live_url=True,
         )
@@ -4124,6 +4131,7 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
             html_path,
             label=label_a,
             kind="view",
+            view_id=view_id,
             metadata={
                 "version": recorded["version"] if recorded else None,
                 "revision_id": revision_id if retained_review else None,
@@ -4170,6 +4178,7 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
         click.echo(json.dumps(response))
         return
 
+    validate_project_for_view()
     phase_recorder = ComparisonPhaseRecorder()
     with phase_recorder.observe("source_loading"):
         glb_a, shape_a, err = _resolve_to_glb_and_shape(file)
@@ -4256,11 +4265,13 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
     label_b = recorded_b["label"] if recorded_b and recorded_b.get("label") else default_b
     source_a = layout.response_path(Path(file))
     source_b = layout.response_path(Path(file_b))
+    view_id = live.make_view_id()
     diff_context = build_viewer_context(
         root=layout.build_root,
         label=f"{label_a} vs {label_b}",
         kind="diff",
         version=recorded_b["version"] if recorded_b else None,
+        view_id=view_id,
         models={
             "a": {
                 "version": recorded_a["version"] if recorded_a else None,
@@ -4299,6 +4310,7 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
         html_path,
         label=f"{label_a} vs {label_b}",
         kind="diff",
+        view_id=view_id,
         metadata={"mode": mode, "source_a": source_a, "source_b": source_b},
         open_browser=True,
     )
