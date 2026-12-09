@@ -58,6 +58,11 @@ def test_rounded_lobe_gear_rejects_incompatible_dimensions(tooth_count, override
         rounded_lobe_gear(tooth_count, **{**DIMENSIONS, **overrides})
 
 
+def test_rounded_lobe_gear_rejects_near_equal_radii():
+    with pytest.raises(ValueError, match="increase the difference between tip_radius and root_radius"):
+        rounded_lobe_gear(12, **{**DIMENSIONS, "root_radius": 19.99999995})
+
+
 def test_documented_rounded_lobe_gear_run_delivers_one_solid(runner, b3d_project):
     script = b3d_project / "gear.py"
     script.write_text(

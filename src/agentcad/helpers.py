@@ -1354,7 +1354,15 @@ def rounded_lobe_gear(
         edges.extend((tip, Edge.make_line(tip.end_point(), valley.start_point()),
                       valley, Edge.make_line(valley.end_point(), next_tip.start_point())))
 
-    profile = Face(Wire(edges))
+    # Near-equal radii leave edges with no usable curve. The kernel then
+    # raises Standard_Failure instead of a message the caller can act on.
+    try:
+        profile = Face(Wire(edges))
+    except (Standard_Failure, ValueError) as error:
+        raise ValueError(
+            "tooth depth is too small to build the profile; "
+            "increase the difference between tip_radius and root_radius"
+        ) from error
     for name, fillet_radius, corner_radius in (
         ("tip_fillet", tip_fillet, tip_radius), ("valley_fillet", valley_fillet, root_radius),
     ):
