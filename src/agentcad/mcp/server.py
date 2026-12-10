@@ -1461,13 +1461,18 @@ def viewer(cwd: str, action: Literal["open", "status", "stop"] = "open",
 @mcp.tool()
 def view(file: str, cwd: str, build_dir: str | None = None, validation: bool = False,
          experimental_changes: bool = False) -> dict:
-    """Open a GLB, STEP, or retained revision in the browser via three.js.
+    """Open a GLB, STEP, or retained revision in the canonical live viewer.
+
+    Routes through the local loopback HTTP viewer service with persistent
+    review comments enabled (auto-initializing the project if needed). Share
+    the returned canonical url / project_viewer.url with the human; snapshot_url
+    is an offline read-only fallback.
 
     Args:
         file: GLB/STEP path, or retained revision ID to review its diagnostic
             geometry and check receipt without changing current. Its response
-            includes an immutable file URL and project_viewer.url, pinned to that
-            revision. The human can explicitly switch back to Follow working.
+            includes the canonical live HTTP url (pinned to that view/revision),
+            viewer_capabilities, and an offline snapshot path.
         validation: Show failure markers and conditional repair guidance for a STEP file.
         cwd: Source project directory (or a subdirectory).
         build_dir: Optional artifact/history root, relative to the project root.

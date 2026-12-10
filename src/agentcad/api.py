@@ -31,6 +31,7 @@ from agentcad.helpers import (
     polygon_wire,
     raise_annulus,
     rotate,
+    rounded_lobe_gear,
     rounded_rect_wire,
     safe_cut,
     safe_fuse,
@@ -273,4 +274,5 @@ __all__ = [
     "rounded_rect_wire",
     "elliptical_sweep",
     "involute_gear_profile",
+    "rounded_lobe_gear",
 ]

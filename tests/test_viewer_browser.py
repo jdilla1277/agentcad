@@ -94,19 +94,25 @@ def test_retained_revision_viewer_shows_required_check_states(runner, isolated_d
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
             page.goto(json.loads(viewed.stdout)["url"], wait_until="domcontentloaded")
-            page.wait_for_selector("#spec-panel", state="visible", timeout=45_000)
-            assert page.locator("#review-heading").inner_text() == "Change checks"
-            assert page.locator("#review-pill").inner_text().lower() == ("pending" if deferred else "invalid")
-            rows = page.locator("#review-spec-rows").inner_text().lower()
+            page.wait_for_function(
+                "() => { const f = document.querySelector('iframe:not(.pending)'); "
+                "return Boolean(f && f.contentWindow && f.contentWindow.agentcadViewer && f.contentWindow.agentcadViewer.debugState().ready); }",
+                timeout=45_000,
+            )
+            frame = page.locator("iframe:not(.pending)").element_handle().content_frame()
+            frame.wait_for_selector("#spec-panel", state="visible", timeout=45_000)
+            assert frame.locator("#review-heading").inner_text() == "Change checks"
+            assert frame.locator("#review-pill").inner_text().lower() == ("pending" if deferred else "invalid")
+            rows = frame.locator("#review-spec-rows").inner_text().lower()
             assert "length (required)" in rows
             assert "vendor (required)" in rows
             assert ("pending" if deferred else "unavailable") in rows
             assert "pass" in rows  # Core execution and written geometry remain visible.
             if not deferred:
                 assert "80" in rows and "60" in rows and "fail" in rows
-            assert revision in page.locator("#review-subtitle").inner_text()
-            assert "Current" not in page.locator("#label-left").inner_text()
-            assert "Retained" in page.locator("#label-left").inner_text()
+            assert revision in frame.locator("#review-subtitle").inner_text()
+            assert "Current" not in frame.locator("#label-left").inner_text()
+            assert "Retained" in frame.locator("#label-left").inner_text()
             assert not errors
         finally:
             browser.close()
@@ -161,17 +167,21 @@ def test_group_review_viewer_isolates_group_with_ghost_rest(runner, isolated_dir
         try:
             page.goto(viewer["url"], wait_until="domcontentloaded")
             page.wait_for_function(
-                """() => (
-                  window.agentcadViewer
-                  && window.agentcadViewer.debugState
-                  && window.agentcadViewer.debugState().ready === true
-                  && window.agentcadViewer.debugState().parts.every(p => p.mesh_count > 0)
-                )""",
+                """() => {
+                  const f = document.querySelector('iframe:not(.pending)');
+                  const v = f && f.contentWindow && f.contentWindow.agentcadViewer;
+                  return Boolean(
+                    v && v.debugState
+                    && v.debugState().ready === true
+                    && v.debugState().parts.every(p => p.mesh_count > 0)
+                  );
+                }""",
                 timeout=45_000,
             )
+            frame = page.locator("iframe:not(.pending)").element_handle().content_frame()
             page.wait_for_timeout(250)
 
-            state = page.evaluate("window.agentcadViewer.debugState()")
+            state = frame.evaluate("window.agentcadViewer.debugState()")
             parts = {part["id"]: part for part in state["parts"]}
             groups = {group["id"]: group for group in state["groups"]}
 
@@ -180,11 +190,11 @@ def test_group_review_viewer_isolates_group_with_ghost_rest(runner, isolated_dir
             assert groups["frame"]["selected"] is True
             assert groups["frame"]["isolated"] is True
             assert groups["cover"]["hidden"] is True
-            assert page.locator("#part-handoff").evaluate(
+            assert frame.locator("#part-handoff").evaluate(
                 "el => getComputedStyle(el).display === 'block'"
             )
-            assert page.locator("#part-handoff-title").inner_text() == "Frame check"
-            assert page.locator("#part-handoff-note").inner_text() == (
+            assert frame.locator("#part-handoff-title").inner_text() == "Frame check"
+            assert frame.locator("#part-handoff-note").inner_text() == (
                 "Inspect the frame before approving."
             )
 
@@ -200,56 +210,56 @@ def test_group_review_viewer_isolates_group_with_ghost_rest(runner, isolated_dir
             assert parts["cover_panel"]["visible"] is False
             assert parts["cover_panel"]["hidden"] is True
 
-            assert page.locator('#part-controls [data-group-id="frame"]').evaluate(
+            assert frame.locator('#part-controls [data-group-id="frame"]').evaluate(
                 "el => el.classList.contains('selected')"
             )
-            assert page.locator('#part-controls [data-part-id="locator_pin"]').evaluate(
+            assert frame.locator('#part-controls [data-part-id="locator_pin"]').evaluate(
                 "el => !el.classList.contains('selected')"
             )
-            assert page.locator('#part-controls [data-group-id="cover"]').evaluate(
+            assert frame.locator('#part-controls [data-group-id="cover"]').evaluate(
                 "el => el.classList.contains('hidden')"
             )
 
-            pixels = _canvas_pixel_summary(page)
+            pixels = _canvas_pixel_summary(frame)
             assert pixels["width"] > 0
             assert pixels["height"] > 0
             assert pixels["non_background_pixels"] > 1000
 
-            page.click("#btn-parts")
-            expect = page.locator("#parts-view")
+            frame.click("#btn-parts")
+            expect = frame.locator("#parts-view")
             assert expect.evaluate("el => getComputedStyle(el).display === 'block'")
-            assert page.locator("#parts-heading").inner_text() == "Parts 4 · Groups 2"
-            assert page.locator('#parts-groups [data-group-id="frame"]').inner_text() == (
+            assert frame.locator("#parts-heading").inner_text() == "Parts 4 · Groups 2"
+            assert frame.locator('#parts-groups [data-group-id="frame"]').inner_text() == (
                 "frame\nframe · 2 parts"
             )
-            assert page.locator('#parts-groups [data-group-id="frame"] .swatch').evaluate(
+            assert frame.locator('#parts-groups [data-group-id="frame"] .swatch').evaluate(
                 "el => el.style.background === 'steelblue'"
             )
-            assert page.locator('#parts-list [data-part-id="base_plate"] .part-group-tag').inner_text() == "frame"
-            assert page.locator('#parts-list [data-part-id="center_rib"] .part-group-tag').inner_text() == "frame"
-            assert page.locator('#parts-list [data-part-id="locator_pin"] .part-group-tag').count() == 0
-            assert page.locator('#parts-list [data-part-id="cover_panel"] .part-group-tag').inner_text() == "cover"
+            assert frame.locator('#parts-list [data-part-id="base_plate"] .part-group-tag').inner_text() == "frame"
+            assert frame.locator('#parts-list [data-part-id="center_rib"] .part-group-tag').inner_text() == "frame"
+            assert frame.locator('#parts-list [data-part-id="locator_pin"] .part-group-tag').count() == 0
+            assert frame.locator('#parts-list [data-part-id="cover_panel"] .part-group-tag').inner_text() == "cover"
 
-            assert page.locator("#btn-agent").is_enabled()
-            page.click("#btn-agent")
-            assert page.locator("#agent-view").evaluate(
+            assert frame.locator("#btn-agent").is_enabled()
+            frame.click("#btn-agent")
+            assert frame.locator("#agent-view").evaluate(
                 "el => getComputedStyle(el).display === 'block'"
             )
-            assert page.locator("#agent-handoff-heading").inner_text() == "Frame check"
-            assert page.locator("#agent-handoff-note").inner_text() == (
+            assert frame.locator("#agent-handoff-heading").inner_text() == "Frame check"
+            assert frame.locator("#agent-handoff-note").inner_text() == (
                 "Inspect the frame before approving."
             )
-            assert "frame (2 parts)" in page.locator("#agent-handoff-details").inner_text()
-            assert "cover (1 part)" in page.locator("#agent-handoff-details").inner_text()
-            assert "Base Plate (base_plate)" in page.locator("#agent-handoff-details").inner_text()
-            assert "Center Rib (center_rib)" in page.locator("#agent-handoff-details").inner_text()
-            assert "Cover Panel (cover_panel)" in page.locator("#agent-handoff-details").inner_text()
-            assert "Ghost rest\nOn" in page.locator("#agent-handoff-details").inner_text()
-            assert "Lifecycle\nTemporary, not saved" in page.locator("#agent-handoff-details").inner_text()
-            assert page.locator("#panel-agent-images-empty").evaluate(
+            assert "frame (2 parts)" in frame.locator("#agent-handoff-details").inner_text()
+            assert "cover (1 part)" in frame.locator("#agent-handoff-details").inner_text()
+            assert "Base Plate (base_plate)" in frame.locator("#agent-handoff-details").inner_text()
+            assert "Center Rib (center_rib)" in frame.locator("#agent-handoff-details").inner_text()
+            assert "Cover Panel (cover_panel)" in frame.locator("#agent-handoff-details").inner_text()
+            assert "Ghost rest\nOn" in frame.locator("#agent-handoff-details").inner_text()
+            assert "Lifecycle\nTemporary, not saved" in frame.locator("#agent-handoff-details").inner_text()
+            assert frame.locator("#panel-agent-images-empty").evaluate(
                 "el => getComputedStyle(el).display === 'block'"
             )
-            assert "The agent did not ask for a preview on this run." in page.locator(
+            assert "The agent did not ask for a preview on this run." in frame.locator(
                 "#panel-agent-images-empty"
             ).inner_text()
         finally:

@@ -346,7 +346,8 @@ def test_configured_full_review_workflow(runner, isolated_dir):
     )
     assert Path(rendered["renders"]["iso"]).is_file()
     diff = invoke(runner, "diff", "first", "second", "--visual", "--no-daemon")
-    assert Path(unquote(urlparse(diff["visual"]["url"]).path)).is_relative_to(
+    assert diff["visual"]["url"].startswith("http://127.0.0.1:")
+    assert Path(unquote(urlparse(diff["visual"]["snapshot_url"]).path)).is_relative_to(
         isolated_dir / "build"
     )
     for key in ("png", "overlay_png", "volume_glb", "volume_png"):
@@ -368,7 +369,8 @@ def test_legacy_two_file_view_accepts_relative_paths(runner, isolated_dir):
     invoke(runner, "export", "source.step", "--format", "glb", "--no-daemon")
     result = invoke(runner, "view", "source.glb", "source.glb")
     assert result["status"] == "success"
-    assert result["url"].startswith("file://")
+    assert result["url"].startswith("http://127.0.0.1:")
+    assert result["snapshot_url"].startswith("file://")
 
 
 def test_dry_run_does_not_write_to_build(runner, isolated_dir):

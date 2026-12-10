@@ -26,7 +26,7 @@ body.experimental #frames { top:108px }
 </style></head><body>
 <header><button id="feedback-toggle">Feedback sharing: loading…</button><strong>AgentCAD · Live</strong><span id="status" role="status">Connecting…</span>
 <button id="pin" hidden>Pin this revision</button><button id="follow" hidden>Follow working</button>
-<a id="accepted" hidden>Review accepted</a><button id="evidence-toggle" hidden>Checks and diagnostics</button>
+<a id="accepted" hidden>Review accepted</a><a id="latest-build" hidden>Latest build</a><button id="evidence-toggle" hidden>Checks and diagnostics</button>
 <a id="snapshot" target="_blank" rel="noopener" hidden>Version snapshot ↗</a></header>
 <main id="frames"></main>
 <aside id="feedback-panel" aria-label="Feedback sharing" hidden>
@@ -128,6 +128,8 @@ const client = crypto.randomUUID();
 let current = null, pending = null, latestState = null, reconnecting = false;
 let restoreWarning = '';
 let pinnedRevision = new URL(location.href).searchParams.get('revision');
+let pinnedView = new URL(location.href).searchParams.get('view');
+let pinnedVersion = new URL(location.href).searchParams.get('version');
 let evidenceKey = null;
 let evidenceInFlight = null, evidenceSequence = 0;
 function acceptedIdentity(value) {
@@ -139,6 +141,7 @@ function evidenceContext() {
 }
 const pin = document.querySelector('#pin'), follow = document.querySelector('#follow');
 const accepted = document.querySelector('#accepted');
+const latestBuildLink = document.querySelector('#latest-build');
 const evidenceToggle = document.querySelector('#evidence-toggle');
 const evidencePanel = document.querySelector('#evidence-panel');
 function setPin(revision) {
@@ -227,10 +230,29 @@ function showStatus() {
   document.body.classList.remove('experimental');
   pin.hidden = follow.hidden = accepted.hidden = evidenceToggle.hidden = true;
   evidencePanel.hidden = true;
+  if (pinnedView) {
+    latestBuildLink.hidden = !latestState?.latest_build;
+    if (!latestBuildLink.hidden) latestBuildLink.href = location.pathname;
+    const item = current || latestState?.pinned_view;
+    const label = item ? `Viewing ${item.label || item.view_id}` : 'Loading view…';
+    status.textContent = label + (reconnecting ? ' — Disconnected; reconnecting…' : ' — Live comments enabled') + restoreWarning;
+    status.classList.toggle('warning', reconnecting || Boolean(restoreWarning));
+    return;
+  }
+  if (pinnedVersion) {
+    latestBuildLink.hidden = !latestState?.latest_build || latestState.latest_build.version === Number(pinnedVersion);
+    if (!latestBuildLink.hidden) latestBuildLink.href = location.pathname;
+    const item = current || latestState?.pinned_version;
+    const label = item ? `Showing v${item.version} · ${item.label}` : `Loading v${pinnedVersion}…`;
+    status.textContent = label + (reconnecting ? ' — Disconnected; reconnecting…' : ' — Pinned version') + restoreWarning;
+    status.classList.toggle('warning', reconnecting || Boolean(restoreWarning));
+    return;
+  }
+  latestBuildLink.hidden = true;
   const attempt = latestState?.attempt;
   const failed = attempt && attempt.status !== 'success';
-  const label = current ? (current.revision_id ? `Showing retained revision ${current.revision_id}` : `Showing v${current.version} · ${current.label}`) : 'Waiting for a completed viewer';
-  const newer = latestState?.latest?.version !== current?.version;
+  const label = current ? (current.revision_id ? `Showing retained revision ${current.revision_id}` : current.view_id ? `Viewing ${current.label || current.view_id}` : `Showing v${current.version} · ${current.label}`) : 'Waiting for a completed viewer';
+  const newer = latestState?.latest?.artifact !== current?.artifact;
   const checkStatus = {
     checks_failed: 'blocked by failed checks',
     checks_pending: 'awaiting checks',
@@ -257,7 +279,7 @@ function discardPending(message) {
 }
 function load(latest) {
   const element = document.createElement('iframe');
-  element.className = 'pending'; element.title = `Version ${latest.version}`;
+  element.className = 'pending'; element.title = latest.version ? `Version ${latest.version}` : (latest.label || latest.view_id || 'Model viewer');
   const item = {...latest, element};
   pending = item;
   item.timer = setTimeout(() => discardPending(' — Preview did not load; retrying'), 45000);
@@ -273,13 +295,16 @@ window.addEventListener('message', event => {
     pending.ready = true;
     clearTimeout(pending.timer);
     if (current) send(current, 'agentcad:capture');
-    else send(pending, 'agentcad:restore', {state:null});
+    else send(pending, 'agentcad:restore', {state:null, handoff: Boolean(pending.view_id)});
   } else if (fromCurrent && data.type === 'agentcad:state') {
     if (data.busy) {
       restoreWarning = ' — ' + (data.busyReason || 'Waiting for GIF export');
       showStatus(); return;
     }
-    send(pending, 'agentcad:restore', {state:data.state});
+    send(pending, 'agentcad:restore', {
+      state: data.state,
+      handoff: Boolean(pending.view_id || current?.view_id),
+    });
   } else if (fromPending && data.type === 'agentcad:restored') {
     const old = current;
     current = pending; pending = null;
@@ -296,10 +321,16 @@ window.addEventListener('message', event => {
 async function poll() {
   try {
     const requestedPin = pinnedRevision;
-    const response = await fetch('state?client=' + client + (requestedPin ? '&revision=' + encodeURIComponent(requestedPin) : ''), {cache:'no-store', signal:AbortSignal.timeout(4000)});
+    const requestedView = pinnedView;
+    const requestedVersion = pinnedVersion;
+    const query = 'state?client=' + client
+      + (requestedView ? '&view=' + encodeURIComponent(requestedView) : '')
+      + (!requestedView && requestedVersion ? '&version=' + encodeURIComponent(requestedVersion) : '')
+      + (!requestedView && !requestedVersion && requestedPin ? '&revision=' + encodeURIComponent(requestedPin) : '');
+    const response = await fetch(query, {cache:'no-store', signal:AbortSignal.timeout(4000)});
     if (!response.ok) throw new Error('unavailable');
     const result = await response.json();
-    if (requestedPin !== pinnedRevision) throw new Error('Selection changed; retrying');
+    if (requestedPin !== pinnedRevision || requestedView !== pinnedView || requestedVersion !== pinnedVersion) throw new Error('Selection changed; retrying');
     latestState = result; reconnecting = false;
     const latest = latestState.latest;
     if (pending && latest && pending.artifact !== latest.artifact) discardPending('');

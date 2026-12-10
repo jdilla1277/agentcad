@@ -21,7 +21,8 @@ def fixture(case):
 
 
 def run_script(runner, directory, source, *, runtime="build123d", dry=False, extra=()):
-    assert runner.invoke(cli, ["init", "--runtime", runtime]).exit_code == 0
+    if not (directory / "agentcad.json").exists():
+        assert runner.invoke(cli, ["init", "--runtime", runtime]).exit_code == 0
     (directory / "part.py").write_text(source)
     result = runner.invoke(cli, ["run", "part.py", "--label", "part", *QUIET, *extra, *(["--dry-run"] if dry else [])])
     assert result.stdout, repr(result.exception)
@@ -288,8 +289,8 @@ def test_validation_view_embeds_actual_failure_markers(runner, isolated_dir):
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     assert data["mode"] == "validation" and data["is_valid"] is False
-    from urllib.parse import urlparse, unquote
-    html = Path(unquote(urlparse(data["url"]).path)).read_text()
+    assert data["url"].startswith("http://127.0.0.1:")
+    html = Path(data["snapshot"]).read_text()
     assert '"validation_markers": [{"kind": "edge"' in html
     assert 'sew_coincident_faces' in html
     assert "marker.points.map(cadPointToViewer)" in html
@@ -367,25 +368,34 @@ def test_validation_browser_shows_markers_and_repairs(runner, isolated_dir):
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 800})
             page.on("pageerror", lambda error: errors.append(str(error)))
+
+            def active_frame():
+                page.wait_for_function(
+                    "() => { const f = document.querySelector('iframe:not(.pending)'); "
+                    "return Boolean(f && f.contentWindow && f.contentWindow.agentcadViewer && f.contentWindow.agentcadViewer.debugState().ready); }",
+                    timeout=30_000,
+                )
+                return page.locator("iframe:not(.pending)").element_handle().content_frame()
+
             page.goto(json.loads(result.stdout)["url"])
-            page.wait_for_function("window.agentcadViewer && window.agentcadViewer.debugState().ready")
-            assert page.locator("#review-heading").inner_text() == "Validation"
-            assert page.locator("#review-validity").inner_text() == "Invalid"
-            rows = page.locator("#review-measure-rows")
+            frame = active_frame()
+            assert frame.locator("#review-heading").inner_text() == "Validation"
+            assert frame.locator("#review-validity").inner_text() == "Invalid"
+            rows = frame.locator("#review-measure-rows")
             assert "What we found" in rows.inner_text()
             assert "What we don't know" in rows.inner_text()
             assert "Check next" in rows.inner_text()
             assert "Possible repairs (unverified)" in rows.inner_text()
             assert "Sew coincident faces" not in rows.inner_text()
-            assert not page.locator("#validation-possible-repairs").evaluate("el => el.open")
-            page.locator("#validation-possible-repairs summary").click()
+            assert not frame.locator("#validation-possible-repairs").evaluate("el => el.open")
+            frame.locator("#validation-possible-repairs summary").click()
             assert "Sew coincident faces" in rows.inner_text()
             assert "Only consider if:" in rows.inner_text()
             assert "Related finding (not proof of cause):" in rows.inner_text()
             assert "safe" not in rows.inner_text().lower()
-            page.locator("#review-measure-rows .review-row").first.click()
-            page.wait_for_function("window.agentcadViewer.debugState().validation_marker_count === 4")
-            red = page.evaluate('''() => {
+            frame.locator("#review-measure-rows .review-row").first.click()
+            frame.wait_for_function("window.agentcadViewer.debugState().validation_marker_count === 4")
+            red = frame.evaluate('''() => {
               const source = document.querySelector('#canvas');
               const canvas = document.createElement('canvas');
               canvas.width = source.width; canvas.height = source.height;
@@ -414,8 +424,8 @@ def test_validation_browser_shows_markers_and_repairs(runner, isolated_dir):
             checked = runner.invoke(cli, ['view', build['outputs']['step'], '--spec', str(spec)])
             assert checked.exit_code == 0, checked.output
             page.goto(json.loads(checked.stdout)['url'])
-            page.wait_for_function("window.agentcadViewer && window.agentcadViewer.debugState().ready")
-            assert 'expected 1, got 2' in page.locator('#review-spec-rows').inner_text()
+            frame = active_frame()
+            assert 'expected 1, got 2' in frame.locator('#review-spec-rows').inner_text()
             assert not errors
         finally:
             browser.close()

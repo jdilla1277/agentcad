@@ -248,10 +248,10 @@ COMMAND REFERENCE: RENDER, EXPORT, AND REVIEW
                           [--isolate-group GROUP] [--hide-group GROUP]
                           [--focus-group GROUP] [--label TEXT] [--note TEXT]
                           [--no-open]
-    Create a temporary part review handoff viewer. Repeat --isolate/--hide for parts,
-    or --isolate-group/--hide-group for groups; use --ghost-rest, --focus,
-    --focus-group, --label, --note, and --no-open as needed.
-    Browser changes are not saved. Use `agentcad viewer open` for comments.
+    Open a part review handoff in the canonical live viewer with comments
+    enabled. Repeat --isolate/--hide for parts, or --isolate-group/--hide-group
+    for groups; use --ghost-rest, --focus, --focus-group, --label, --note, and
+    --no-open as needed. Part visibility is temporary; submitted comments are saved.
 
   agentcad review list [--status open]
   agentcad review show COMMENT_ID
@@ -264,7 +264,8 @@ COMMAND REFERENCE: RENDER, EXPORT, AND REVIEW
     thread on a named part; humans and agents may both
     reply, resolve, and reopen; actor, message, timestamp, and revision history
     are retained. `mark-addressed` remains available for compatibility.
-    Use `agentcad viewer open` for comments in the live project viewer.
+    Use the canonical live viewer (`agentcad viewer open`, `agentcad view`,
+    `agentcad parts view`, or `project_viewer.url`) to add comments.
     `agentcad review --build-dir PATH ...` selects an independent build history.
 
 COMMAND REFERENCE: VERIFY AND DEBUG

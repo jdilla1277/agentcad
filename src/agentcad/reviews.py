@@ -12,6 +12,7 @@ import math
 import base64
 import binascii
 import os
+import re
 import tempfile
 import time
 from contextlib import contextmanager
@@ -24,6 +25,8 @@ from agentcad.versioning import atomic_write_json
 REVIEW_FILE = Path(".agentcad/reviews/comments.json")
 _LOCK_TIMEOUT_S = 5.0
 _STATUSES = {"draft", "open", "addressed", "resolved"}
+_REVISION_RE = re.compile(r"r_[a-f0-9]{32}\Z")
+_SHA256_RE = re.compile(r"[a-f0-9]{64}\Z")
 
 
 def _now() -> str:
@@ -182,6 +185,21 @@ def _validate_payload(payload: dict) -> None:
             for n in vector
         )):
             raise ValueError(f"View {key} must contain three finite numbers")
+    source_revision = payload.get("source_revision")
+    if source_revision is not None and (
+        not isinstance(source_revision, str) or not _REVISION_RE.fullmatch(source_revision)
+    ):
+        raise ValueError("source_revision must be a retained revision id (r_<32-hex>)")
+    source_receipt = payload.get("source_receipt_sha256")
+    if source_receipt is not None and (
+        not isinstance(source_receipt, str) or not _SHA256_RE.fullmatch(source_receipt)
+    ):
+        raise ValueError("source_receipt_sha256 must be a 64-character hex digest")
+    source_path = payload.get("source_path")
+    if source_path is not None and (
+        not isinstance(source_path, str) or not source_path.strip() or len(source_path) > 1000
+    ):
+        raise ValueError("source_path must be a non-empty string (maximum 1000 characters)")
 
 
 def create_comment(
@@ -227,6 +245,9 @@ def create_comment(
             "events": [{"action": "created", "at": now, "actor": actor}],
             "replies": [],
         }
+        for extra_key in ("source_revision", "source_receipt_sha256", "source_path"):
+            if payload.get(extra_key) is not None:
+                comment[extra_key] = payload[extra_key]
         data["comments"].append(comment)
         _save_unlocked(project_dir, data)
         return comment
@@ -307,6 +328,11 @@ def update_draft_comment(project_dir: Path, comment_id: str, payload: dict) -> d
             "view": payload.get("view") or {},
             "updated_at": now,
         })
+        for extra_key in ("source_revision", "source_receipt_sha256", "source_path"):
+            if payload.get(extra_key) is not None:
+                comment[extra_key] = payload[extra_key]
+            else:
+                comment.pop(extra_key, None)
         if payload.get("screenshot"):
             comment["screenshot"] = _store_screenshot(
                 project_dir, comment_id, payload["screenshot"]
@@ -405,8 +431,9 @@ def transition_comment(
             raise KeyError(comment_id)
         allowed, new_status, event_actor = transitions[action]
         if comment.get("status") not in allowed:
+            past = {"address": "addressed", "resolve": "resolved", "reopen": "reopened"}[action]
             raise ValueError(
-                f"Comment {comment_id} cannot be {action}ed from status "
+                f"Comment {comment_id} cannot be {past} from status "
                 f"'{comment.get('status')}'"
             )
         if action == "address" and version is None:

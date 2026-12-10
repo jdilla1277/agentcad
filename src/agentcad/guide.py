@@ -255,13 +255,16 @@ enough.
    context`, existing outputs, and `agentcad daemon status` before retrying; the
    original command may already have completed.
 
-**Review with the user.** The live project viewer opens automatically and
-   reuses an active tab. Share `project_viewer.url` for ongoing iteration;
-   share `viewer` for a fixed version. Use `agentcad viewer open` to reopen the
-   project, and `agentcad viewer status` or `stop` for service diagnostics. On v2+
-   start with its previous/current comparison, then use A/B, Overlay, and Parts
-   without selecting files manually. Use `agentcad view old.step new.step` only
-   for an explicit non-adjacent comparison.
+**Review with the user.** AgentCAD has one canonical live viewer with persistent
+   comments across `run`, `import`, `view`, `diff --visual`, `parts view`, and
+   retained revisions. The live viewer opens automatically and reuses an active
+   tab on rebuilds. Always share `project_viewer.url` (or `url` from `view`);
+   standalone HTML files (`viewer` / `snapshot`) are read-only offline snapshots.
+   Use `agentcad viewer open` to reopen the project, and `agentcad viewer status`
+   or `stop` for service diagnostics. On v2+ start with its previous/current
+   comparison, then use Previous/Current, Overlay, and Parts without selecting
+   files manually. Use `agentcad view old.step new.step` for an explicit
+   non-adjacent comparison.
 
 **Read the validation report if invalid.** A `status: invalid_geometry` run
    already carries `validation`: the failing layer, free edges by ID with

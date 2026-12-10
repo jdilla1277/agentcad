@@ -408,7 +408,8 @@ def test_docs_parts_mentions_review_viewers(runner):
     assert "temporary=true" in content
     assert "persisted=false" in content
     assert "saved-views catalog" in content
-    assert "use agentcad viewer open for" in content.lower()
+    assert "canonical live viewer" in content.lower()
+    assert "persistent comments" in content.lower()
 
 
 def test_docs_runtimes_dispatch_precedence_matches_dispatcher(runner):

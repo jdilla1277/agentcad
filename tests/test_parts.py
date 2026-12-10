@@ -249,7 +249,11 @@ def test_parts_view_writes_reproducible_review_viewer(runner, isolated_dir):
     assert data["handoff"]["url"] == data["url"]
     assert data["handoff"]["temporary"] is True
     assert data["handoff"]["persisted"] is False
-    assert "Use agentcad viewer open for persistent comments" in data["handoff"]["message"]
+    assert data["url"].startswith("http://127.0.0.1:")
+    assert data["snapshot_url"].startswith("file://")
+    assert data["project_viewer"]["comments_enabled"] is True
+    assert data["viewer_capabilities"]["comments_enabled"] is True
+    assert "leave persistent comments" in data["handoff"]["message"]
     assert data["part_review"] == {
         "mode": "part-review",
         "source": "agentcad parts view",
@@ -310,8 +314,8 @@ def test_parts_view_label_and_note_are_temporary_handoff_metadata(runner, isolat
     assert data["handoff"]["label"] == "Axle handoff"
     assert data["handoff"]["note"] == "Check the axle clearance before approving."
     assert data["handoff"]["message"] == (
-        "Open this temporary Axle handoff viewer to inspect assembly. "
-        "Browser changes are not saved. Use agentcad viewer open for persistent comments."
+        "Open this live Axle handoff viewer to inspect assembly and leave persistent comments. "
+        "Part visibility is temporary; submitted review comments are saved."
     )
 
     html = (isolated_dir / data["review_viewer"]).read_text()

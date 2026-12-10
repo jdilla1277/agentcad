@@ -3,7 +3,7 @@
 from io import BytesIO
 import math
 import sys
-from numbers import Real
+from numbers import Integral, Real
 import warnings
 from pathlib import Path
 
@@ -1302,6 +1302,94 @@ def _coerce_vector3(vector):
 def _is_positive_z_direction(coords, tol=1e-9):
     x, y, z = coords
     return abs(x) <= tol and abs(y) <= tol and z > 0
+
+
+def rounded_lobe_gear(
+    tooth_count, *, root_radius, tip_radius, tooth_width,
+    tip_fillet, valley_fillet, thickness,
+):
+    """Build a toy gear as one build123d Solid from z=0 to thickness.
+
+    The gear is centered on the XY origin, with one tooth facing +X.
+    The radii define the circular valleys and tips. Tooth width is the
+    straight-line distance across the tip before rounding. The fillet
+    radii round the two corners of each tip and the two corners of each
+    valley. All dimensions are in mm.
+    """
+    from build123d import Edge, Face, Solid, Wire
+    from OCP.Standard import Standard_Failure
+
+    if isinstance(tooth_count, bool) or not isinstance(tooth_count, Integral) or tooth_count < 3:
+        raise ValueError("tooth_count must be an integer of at least 3")
+    dimensions = {
+        "root_radius": root_radius,
+        "tip_radius": tip_radius,
+        "tooth_width": tooth_width,
+        "tip_fillet": tip_fillet,
+        "valley_fillet": valley_fillet,
+        "thickness": thickness,
+    }
+    for name, value in dimensions.items():
+        if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be a positive finite number")
+    if tip_radius <= root_radius:
+        raise ValueError("tip_radius must be greater than root_radius")
+
+    pitch = 360 / tooth_count
+    half_width_ratio = tooth_width / tip_radius / 2
+    if half_width_ratio >= math.sin(math.radians(pitch / 2)):
+        raise ValueError("tooth_width must leave space between adjacent teeth")
+    half_width_angle = math.degrees(math.asin(half_width_ratio))
+
+    tip_arcs = [
+        Edge.make_circle(tip_radius, start_angle=i * pitch - half_width_angle,
+                         end_angle=i * pitch + half_width_angle)
+        for i in range(tooth_count)
+    ]
+    edges = []
+    for i, tip in enumerate(tip_arcs):
+        valley = Edge.make_circle(root_radius, start_angle=i * pitch + half_width_angle,
+                                  end_angle=(i + 1) * pitch - half_width_angle)
+        next_tip = tip_arcs[(i + 1) % tooth_count]
+        edges.extend((tip, Edge.make_line(tip.end_point(), valley.start_point()),
+                      valley, Edge.make_line(valley.end_point(), next_tip.start_point())))
+
+    # Near-equal radii leave edges with no usable curve. The kernel then
+    # raises Standard_Failure instead of a message the caller can act on.
+    try:
+        profile = Face(Wire(edges))
+    except (Standard_Failure, ValueError) as error:
+        raise ValueError(
+            "tooth depth is too small to build the profile; "
+            "increase the difference between tip_radius and root_radius"
+        ) from error
+    for name, fillet_radius, corner_radius in (
+        ("tip_fillet", tip_fillet, tip_radius), ("valley_fillet", valley_fillet, root_radius),
+    ):
+        corners = [
+            vertex for vertex in profile.vertices()
+            if math.isclose(math.hypot(vertex.X, vertex.Y), corner_radius, abs_tol=1e-7)
+        ]
+        message = f"{name} does not fit the tooth profile; reduce the fillet radii or adjust tooth_width"
+        if len(corners) != 2 * tooth_count:
+            raise ValueError(message)
+        expected_edges = len(profile.edges()) + len(corners)
+        try:
+            profile = profile.fillet_2d(fillet_radius, corners)
+        except (Standard_Failure, ValueError) as error:
+            raise ValueError(message) from error
+        # The kernel can return a face after skipping a corner. Require the
+        # full set of fillets as well as valid planar topology.
+        if len(profile.edges()) != expected_edges or not profile.is_valid:
+            raise ValueError(message)
+
+    try:
+        gear = Solid.extrude(profile, (0, 0, thickness))
+    except Standard_Failure as error:
+        raise ValueError("could not extrude the gear profile; try increasing thickness") from error
+    if not gear.is_valid or gear.volume <= 0:
+        raise ValueError("rounded_lobe_gear could not create a valid solid from these dimensions")
+    return gear
 
 
 def involute_gear_profile(module, teeth, pressure_angle=20.0):

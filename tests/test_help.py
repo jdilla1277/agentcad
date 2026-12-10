@@ -141,8 +141,9 @@ def test_help_mentions_part_review_views(runner):
     assert "--label TEXT" in output
     assert "--note TEXT" in output
     assert "--ghost-rest" in output
-    assert "temporary part review handoff viewer" in output
-    assert "Use `agentcad viewer open` for comments" in output
+    assert "part review handoff in the canonical live viewer" in output
+    assert "canonical live viewer" in output
+    assert "comments" in output
 
 
 def test_help_preserves_docs_page_layout(runner):
