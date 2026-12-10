@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 import sys
 
 import click
@@ -17,6 +18,24 @@ from agentcad.reviews import (
     submit_drafts,
     transition_comment,
 )
+
+_REVISION_RE = re.compile(r"r_[a-f0-9]{32}\Z")
+
+
+def _resolve_version_or_revision(manifest, version_ref):
+    version = _resolve_version(manifest, version_ref)
+    if version is not None:
+        return version.get("version")
+    if isinstance(version_ref, str) and _REVISION_RE.fullmatch(version_ref):
+        from agentcad.change_store import ChangeStore
+
+        try:
+            ChangeStore(get_project().build_root).read(version_ref)
+        except ValueError:
+            pass
+        else:
+            return version_ref
+    return None
 
 
 def _error(message):
@@ -86,12 +105,12 @@ def submit_review(comment_ids):
 def mark_addressed(comment_id, version_ref, message):
     """Mark an open human comment addressed by a revision."""
     manifest = load_manifest(command="review")
-    version = _resolve_version(manifest, version_ref)
-    if version is None:
+    resolved = _resolve_version_or_revision(manifest, version_ref)
+    if resolved is None:
         _error(f"Version '{version_ref}' not found")
     try:
         comment = transition_comment(
-            get_project().build_root, comment_id, "address", version=version.get("version"),
+            get_project().build_root, comment_id, "address", version=resolved,
             actor="agent", message=message,
         )
     except KeyError:
@@ -104,10 +123,10 @@ def mark_addressed(comment_id, version_ref, message):
 def _optional_version(manifest, version_ref):
     if version_ref is None:
         return None
-    version = _resolve_version(manifest, version_ref)
-    if version is None:
+    resolved = _resolve_version_or_revision(manifest, version_ref)
+    if resolved is None:
         _error(f"Version '{version_ref}' not found")
-    return version.get("version")
+    return resolved
 
 
 def _previous_successful_version(manifest, version_entry):

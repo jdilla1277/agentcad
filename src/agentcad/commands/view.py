@@ -299,6 +299,23 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   }
   #viewer-tools #comment-toggle-btn.active { background: #1b75bb; border-color: #1b75bb; color: #fff; }
   #comment-toggle-btn[disabled] { opacity: .5; cursor: not-allowed; }
+  #offline-snapshot-banner {
+    position: absolute; bottom: 80px; left: 16px; z-index: 36;
+    display: none; align-items: center; flex-wrap: wrap; gap: 8px;
+    max-width: min(520px, calc(var(--viewer-width, 100vw) - 32px));
+    padding: 8px 12px; border: 1px solid #d4a72c; border-radius: 6px;
+    background: rgba(255,250,235,0.96); color: #5c4308;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.12); font: 11px monospace;
+  }
+  #offline-snapshot-banner.visible { display: flex; }
+  #offline-snapshot-banner a {
+    padding: 4px 8px; border-radius: 4px; background: #1b75bb; color: #fff;
+    text-decoration: none; font-weight: 700; white-space: nowrap;
+  }
+  #offline-snapshot-banner a:hover { background: #155c93; }
+  #offline-snapshot-banner code {
+    padding: 1px 4px; border-radius: 3px; background: rgba(0,0,0,0.06);
+  }
   body.placing-comment #canvas {
     cursor: crosshair;
     outline: 4px solid rgba(27,117,187,.8);
@@ -549,6 +566,11 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   <button id="fit-view-btn" title="Center and fit the visible model">Fit view</button>
   <button id="comment-toggle-btn" aria-expanded="false" aria-controls="comments-panel" title="Open comments, then choose + New comment (or press C)">Comments</button>
 </div>
+<div id="offline-snapshot-banner" role="status" aria-live="polite">
+  <strong>Offline snapshot</strong>
+  <span id="offline-snapshot-text">Read-only file preview. Open the live viewer to leave persistent comments.</span>
+  <a id="offline-live-link" target="_blank" rel="noopener" style="display:none;">Open live viewer ↗</a>
+</div>
 <div id="info">drag to orbit · Shift + drag to pan · scroll to zoom</div>
 <button id="pause-btn" title="Pause / play rotation">&#9646;&#9646;</button>
 <button id="export-gif-btn" title="Export current view as animated GIF">Export GIF</button>
@@ -658,10 +680,18 @@ window.agentcadViewer = {
 
 // The project shell swaps complete snapshots only after the next model has
 // loaded. Standalone file viewers keep working without a parent or server.
+function currentModelIdentityKey() {
+  const src = sourceForRole(currentModelRole());
+  if (src.revision_id) return `rev:${src.revision_id}`;
+  if (src.version !== null && src.version !== undefined) return `ver:${src.version}`;
+  if (src.source) return `src:${src.source}`;
+  return null;
+}
 function captureLiveState() {
   return {
     commentsOpen: document.getElementById('comments-panel').classList.contains('open'),
     selectedCommentId,
+    modelKey: currentModelIdentityKey(),
     mode: currentMode, hasB,
     position: camera.position.toArray(), target: controls.target.toArray(),
     autoRotate: controls.autoRotate,
@@ -674,8 +704,23 @@ function captureLiveState() {
     }),
   };
 }
-function restoreLiveState(state) {
+function restoreLiveState(state, { handoff = false } = {}) {
   if (!state) return false;
+  if (handoff) {
+    // Explicit view_id handoffs (diff --visual [--overlay], view <a> <b>,
+    // view --validation/--spec/--measure, parts view, view other.step) carry
+    // their own requested mode, auto-fit/focused camera, and PART_REVIEW state.
+    // Preserve only the comment drawer when staying on the same model.
+    const curKey = currentModelIdentityKey();
+    const sameModel = Boolean(state.modelKey && curKey && state.modelKey === curKey);
+    if (sameModel && state.commentsOpen && !['parts', 'agent-view', 'spec'].includes(currentMode)) {
+      selectedCommentId = state.selectedCommentId || null;
+      setCommentPanel(true, { preserveCamera: true });
+    }
+    renderReviewComments();
+    publishViewerDebugState();
+    return false;
+  }
   let mode = state.mode;
   // First-run A represents current. In a subsequent A/B snapshot current is B.
   if (!state.hasB && hasB && mode === 'single-a') mode = 'single-b';
@@ -695,12 +740,15 @@ function restoreLiveState(state) {
     controls.update();
     controls.enableDamping = true;
   }
-  const ids = new Set(PARTS.map(p => p.id));
-  partState.hidden = new Set((state.hidden || []).filter(id => ids.has(id)));
-  partState.isolated = new Set((state.isolated || []).filter(id => ids.has(id)));
-  partState.selected = ids.has(state.selected) ? state.selected : null;
-  partState.ghostRest = Boolean(state.ghostRest);
+  if (!PART_REVIEW) {
+    const ids = new Set(PARTS.map(p => p.id));
+    partState.hidden = new Set((state.hidden || []).filter(id => ids.has(id)));
+    partState.isolated = new Set((state.isolated || []).filter(id => ids.has(id)));
+    partState.selected = ids.has(state.selected) ? state.selected : null;
+    partState.ghostRest = Boolean(state.ghostRest);
+  }
   applyPartState();
+  if (PART_REVIEW && partState.focus) focusPart(partState.focus);
   for (const item of state.overlay || []) {
     if (!['opacity-a', 'opacity-b', 'visible-a', 'visible-b'].includes(item.id)) continue;
     const el = document.getElementById(item.id);
@@ -726,7 +774,7 @@ window.addEventListener('message', event => {
     tellProject('agentcad:state', {state:captureLiveState(), busy:exportBtn.disabled || commentBusy,
       busyReason: commentBusy ? 'Finish or save your comment to show the latest build' : 'Waiting for GIF export'});
   } else if (event.data?.type === 'agentcad:restore') {
-    const fallback = restoreLiveState(event.data.state);
+    const fallback = restoreLiveState(event.data.state, { handoff: Boolean(event.data.handoff) });
     renderFrame();
     tellProject('agentcad:restored', {fallback});
   }
@@ -1277,10 +1325,13 @@ function publishViewerDebugState() {
 }
 
 // ---- Human review comments ---------------------------------------------
-// Persistent comments are available only when this generated file is served
-// by the live project viewer. file:// remains a fully functional read-only
-// viewer for backwards compatibility and offline artifact inspection.
-const reviewProject = location.pathname.match(/^\/projects\/([a-f0-9]{64})\/artifacts\/\d+\/viewer\.html$/);
+// Persistent comments are available when this viewer is served by the live
+// loopback HTTP project viewer (standard build artifacts, retained revisions,
+// and canonical views). Offline file:// snapshots remain read-only with a
+// handoff back to the canonical live viewer.
+const reviewProject = location.pathname.match(
+  /^\/projects\/([a-f0-9]{64})\/(?:artifacts\/\d+|revisions\/r_[a-f0-9]{32}\/[a-f0-9]{64}|views\/[a-zA-Z0-9_-]{1,80})\/viewer\.html$/
+);
 const reviewToken = reviewProject?.[1] || '';
 const reviewBase = `/projects/${reviewToken}/review`;
 const reviewEnabled = location.protocol === 'http:' && Boolean(reviewToken);
@@ -1308,7 +1359,12 @@ async function reviewFetch(path, options={}) {
   const writing = options.method === 'POST';
   if (writing) reviewWrites++;
   try {
-    const response = await fetch(reviewBase + path, { ...options, headers });
+    let response;
+    try {
+      response = await fetch(reviewBase + path, { ...options, headers });
+    } catch (_) {
+      throw new Error('Cannot reach local review service. Restart it with `agentcad viewer open` and retry.');
+    }
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.message || payload.error || `Review request failed (${response.status})`);
     return payload;
@@ -1325,7 +1381,29 @@ function currentModelRole() {
 
 function sourceForRole(role) {
   const models = VIEWER_CONTEXT.models || {};
-  return models[role] || { version: VIEWER_CONTEXT.version, label: VIEWER_CONTEXT.label };
+  const entry = models[role] || {};
+  return {
+    version: entry.version ?? VIEWER_CONTEXT.version ?? null,
+    revision_id: entry.revision_id ?? VIEWER_CONTEXT.revision_id ?? null,
+    receipt_sha256: entry.receipt_sha256 ?? VIEWER_CONTEXT.receipt_sha256 ?? null,
+    source: entry.source ?? VIEWER_CONTEXT.source ?? null,
+    label: entry.label ?? VIEWER_CONTEXT.label ?? null,
+  };
+}
+
+function sameModelIdentity(source, comment) {
+  if (!source || !comment) return false;
+  if (comment.source_revision) {
+    return Boolean(source.revision_id) && String(source.revision_id) === String(comment.source_revision);
+  }
+  if (comment.source_version !== null && comment.source_version !== undefined) {
+    return source.version !== null && source.version !== undefined
+      && String(source.version) === String(comment.source_version);
+  }
+  if (comment.source_path) {
+    return Boolean(source.source) && String(source.source) === String(comment.source_path);
+  }
+  return false;
 }
 
 function modelForRole(role) {
@@ -1655,6 +1733,9 @@ function pendingCommentPayload() {
   return {
     text,
     source_version: source.version ?? null,
+    source_revision: source.revision_id ?? null,
+    source_receipt_sha256: source.receipt_sha256 ?? null,
+    source_path: source.source ?? null,
     source_label: source.label ?? null,
     target: {
       model: pendingCommentAnchor.scope || pendingCommentAnchor.role,
@@ -1792,9 +1873,11 @@ async function humanTransition(commentId, action, message='') {
 }
 
 function sameViewerVersion(comment) {
-  const versions = Object.values(VIEWER_CONTEXT.models || {}).map(model => String(model.version));
-  if (VIEWER_CONTEXT.version !== undefined) versions.push(String(VIEWER_CONTEXT.version));
-  return versions.includes(String(comment.source_version));
+  const roles = Object.keys(VIEWER_CONTEXT.models || {});
+  if (roles.length) {
+    return roles.some(role => sameModelIdentity(sourceForRole(role), comment));
+  }
+  return sameModelIdentity(sourceForRole('a'), comment);
 }
 
 function commentScope(comment) {
@@ -1895,7 +1978,7 @@ function commentWorldPoint(comment, requestedRole=null) {
     return box.getCenter(new THREE.Vector3());
   }
   if (anchor.kind !== 'surface' || !Array.isArray(anchor.point_mm)) return null;
-  const sameModelVersion = String(sourceForRole(role).version) === String(comment.source_version);
+  const sameModelVersion = sameModelIdentity(sourceForRole(role), comment);
   if (!sameModelVersion) {
     const mapped = pointFromPartRelative(anchor, partId, role);
     if (mapped) return mapped;
@@ -2031,7 +2114,7 @@ function makeCommentRow(comment) {
   const author = document.createElement('div');
   author.className = 'author';
   author.textContent = comment.author === 'agent' ? 'Agent' : 'Human';
-  author.title = `Created on revision ${comment.source_version ?? '?'} · ${comment.source_label || ''}`;
+  author.title = `Created on ${comment.source_revision || (comment.source_version != null ? 'revision ' + comment.source_version : comment.source_path || 'model')} · ${comment.source_label || ''}`;
   const text = document.createElement('p'); text.textContent = comment.text;
   const target = document.createElement('div');
   target.className = 'target';
@@ -2251,11 +2334,33 @@ async function loadReviewComments({ onlyIfChanged=false }={}) {
   }
 }
 
+function setupOfflineSnapshotBanner() {
+  const banner = document.getElementById('offline-snapshot-banner');
+  if (!banner || location.protocol !== 'file:') return;
+  const text = document.getElementById('offline-snapshot-text');
+  const link = document.getElementById('offline-live-link');
+  const liveUrl = typeof VIEWER_CONTEXT.live_url === 'string' && /^http:\/\/127\.0\.0\.1:\d+\/projects\/[a-f0-9]{64}\//.test(VIEWER_CONTEXT.live_url)
+    ? VIEWER_CONTEXT.live_url
+    : '';
+  if (liveUrl) {
+    link.href = liveUrl;
+    link.style.display = 'inline-block';
+    text.textContent = 'Read-only file preview. Open the live viewer to leave persistent comments (if stopped, run `agentcad viewer open`).';
+  } else {
+    link.style.display = 'none';
+    text.textContent = 'Read-only file preview. Run `agentcad viewer open` (or `agentcad view`) in your project to open the live comments-capable viewer.';
+  }
+  banner.classList.add('visible');
+}
+
 function setupReviewComments() {
   const toggle = document.getElementById('comment-toggle-btn');
+  setupOfflineSnapshotBanner();
   if (!reviewEnabled) {
     toggle.disabled = true;
-    toggle.title = 'Open the live project with `agentcad viewer open` to add comments.';
+    toggle.title = location.protocol === 'file:'
+      ? 'Offline snapshot (read-only). Open the live viewer to add persistent comments.'
+      : 'Comments are unavailable on this URL route. Reopen this model from the live project viewer.';
     return;
   }
   toggle.addEventListener('click', () => {
@@ -3645,16 +3750,38 @@ def _render_unified(
     Path(out_html_path).write_text(html, encoding="utf-8")
 
 
-def _render_single(glb_path, *, review=None):
+def _render_single(
+    glb_path,
+    *,
+    review=None,
+    label=None,
+    parts=None,
+    groups=None,
+    preview_png=None,
+    diff_side_png=None,
+    diff_overlay_png=None,
+    diff_volume_png=None,
+    viewer_context=None,
+):
     """Write single-model viewer HTML. Returns (html_path, url)."""
     html_path = derived_dir("view", glb_path) / f"{glb_path.stem}_viewer.html"
+    resolved_label = label or (
+        review["change_receipt"]["candidate"]["revision_id"]
+        if review and review.get("change_receipt") else glb_path.name
+    )
     _render_unified(
         html_path,
         glb_a=glb_path,
-        label_a=(review["change_receipt"]["candidate"]["revision_id"]
-                 if review and review.get("change_receipt") else glb_path.name),
+        label_a=resolved_label,
         default_mode="spec" if review else "single-a",
+        preview_png=preview_png,
+        diff_side_png=diff_side_png,
+        diff_overlay_png=diff_overlay_png,
+        diff_volume_png=diff_volume_png,
+        parts=parts,
+        groups=groups,
         review=review,
+        viewer_context=viewer_context,
     )
     return html_path, html_path.as_uri()
 
@@ -3668,6 +3795,12 @@ def _render_diff(
     diff_side_png=None,
     diff_overlay_png=None,
     diff_volume_png=None,
+    parts=None,
+    groups=None,
+    previous_parts=None,
+    viewer_context=None,
+    label_a=None,
+    label_b=None,
 ):
     """Write diff viewer HTML (with side-by-side or overlay as default).
 
@@ -3675,20 +3808,25 @@ def _render_diff(
     """
     mode = "spec" if review else ("overlay" if overlay else "side-by-side")
     name_a, name_b = _diff_name_parts(glb_a, glb_b)
-    label_a, label_b = _diff_display_labels(glb_a, glb_b)
+    default_a, default_b = _diff_display_labels(glb_a, glb_b)
     target_dir = out_dir if out_dir is not None else glb_a.parent
     html_path = target_dir / f"diff_{name_a}_{name_b}.html"
     _render_unified(
         html_path,
         glb_a=glb_a,
         glb_b=glb_b,
-        label_a=label_a,
-        label_b=label_b,
+        label_a=label_a or default_a,
+        label_b=label_b or default_b,
         default_mode=mode,
         diff_side_png=diff_side_png,
         diff_overlay_png=diff_overlay_png,
         diff_volume_png=diff_volume_png,
+        parts=parts,
+        parts_model="b",
+        groups=groups,
         review=review,
+        viewer_context=viewer_context,
+        previous_parts=previous_parts,
     )
     return html_path, html_path.as_uri(), mode
 
@@ -3884,32 +4022,54 @@ def _build_review_payload(file_str, *, include_measure=False, spec_file=None, in
 )
 @project_options
 def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
-    """Open a GLB, STEP, or retained revision in the browser.
+    """Open a GLB, STEP, or retained revision in the canonical live viewer.
 
-    With one file: single-model viewer.
+    Routes through the local loopback HTTP viewer service with persistent
+    review comments enabled, automatically initializing a project manifest
+    when run in an uninitialized directory.
+
+    With one file: single-model viewer (enriched with recorded parts/preview
+    when the file belongs to a project version).
     With two files: diff view (side-by-side by default, or --overlay for tinted overlay).
     A retained revision opens its diagnostic geometry and pinned check receipt.
     """
     retained_review = None
+    revision_id = None
     if file.startswith("r_") and not Path(file).exists():
         if file_b or spec_file or overlay:
             _error("Open a retained revision alone; its requirements are already pinned.")
+        from agentcad.canonical_viewer import viewer_capabilities, viewer_handoff_context
         from agentcad.change_store import ChangeStore
-        store = ChangeStore(get_project().build_root)
+        layout = get_project()
+        store = ChangeStore(layout.build_root)
         revision_id = file
         if not with_measure and not with_validation:
             try:
                 from agentcad.working_viewer import prepare, reference
-                item = prepare(store.root, revision_id)
+                item = prepare(store.root, revision_id, ensure_live_url=True)
                 if item is None:
                     _error("This revision has no renderable geometry. Inspect its retained source and diagnostics; no older model was substituted.")
                 project = reference(store.root, revision_id, open_browser=True, pinned=True)
                 html = store.root / item["html"]
-                click.echo(json.dumps({"command": "view", "status": "success", "mode": "checks",
-                    "url": html.as_uri(), "model": str(html.parent / "output.glb"),
-                    "project_viewer": project, "revision_id": revision_id,
+                canonical_url = project.get("url") or html.as_uri()
+                click.echo(json.dumps({
+                    "command": "view",
+                    "status": "success",
+                    "mode": "checks",
+                    "url": canonical_url,
+                    "snapshot_url": html.as_uri(),
+                    "snapshot": str(html),
+                    "model": str(html.parent / "output.glb"),
+                    "project_viewer": project,
+                    "viewer_capabilities": viewer_capabilities(project, has_review=True),
+                    "context": viewer_handoff_context(
+                        layout, revision_id=revision_id, label=item.get("label")
+                    ),
+                    "revision_id": revision_id,
                     "receipt": store.read_checks(revision_id)["receipt_path"],
-                    "review": True, "current_advanced": False}))
+                    "review": True,
+                    "current_advanced": False,
+                }))
                 return
             except (OSError, ValueError, RuntimeError) as exc:
                 _error(str(exc))
@@ -3936,20 +4096,99 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
     if retained_review:
         review = {**(review or {}), **retained_review}
 
+    from agentcad import project_viewer as live
+    from agentcad.canonical_viewer import (
+        build_viewer_context,
+        ensure_project_for_view,
+        resolve_recorded_version_assets,
+        validate_project_for_view,
+        viewer_capabilities,
+        viewer_handoff_context,
+    )
+
     if file_b is None:
+        if overlay:
+            _error("--overlay requires two files")
+        validate_project_for_view()
         glb_a, shape_a, err = _resolve_to_glb_and_shape(file)
         if err:
             _error(err)
-        if overlay:
-            _error("--overlay requires two files")
-        html_path, url = _render_single(glb_a, review=review)
-        _open_browser(url)
+        layout, auto_initialized = ensure_project_for_view()
+        recorded = None if retained_review else resolve_recorded_version_assets(layout, file)
+        source_display = layout.response_path(Path(file))
+        label_a = (
+            revision_id
+            if retained_review
+            else (recorded["label"] if recorded and recorded.get("label") else glb_a.name)
+        )
+        view_id = live.make_view_id()
+        viewer_context = build_viewer_context(
+            root=layout.build_root,
+            label=label_a,
+            kind="revision" if retained_review else ("version" if recorded else "view"),
+            version=recorded["version"] if recorded else None,
+            revision_id=revision_id if retained_review else None,
+            receipt_sha256=(
+                retained_review["change_receipt"]["content_sha256"]
+                if retained_review and retained_review.get("change_receipt")
+                else None
+            ),
+            view_id=None if retained_review else view_id,
+            source=source_display,
+            ensure_live_url=True,
+        )
+        html_path, snapshot_url = _render_single(
+            glb_a,
+            review=review,
+            label=label_a,
+            parts=recorded["parts"] if recorded else None,
+            groups=recorded["groups"] if recorded else None,
+            preview_png=recorded["preview_png"] if recorded else None,
+            diff_side_png=recorded["diff_side_png"] if recorded else None,
+            diff_overlay_png=recorded["diff_overlay_png"] if recorded else None,
+            diff_volume_png=recorded["diff_volume_png"] if recorded else None,
+            viewer_context=viewer_context,
+        )
+        project_viewer = live.handoff_view(
+            layout.build_root,
+            html_path,
+            label=label_a,
+            kind="view",
+            view_id=view_id,
+            metadata={
+                "version": recorded["version"] if recorded else None,
+                "revision_id": revision_id if retained_review else None,
+                "source": source_display,
+            },
+            open_browser=True,
+        )
+        canonical_url = project_viewer.get("url")
+        if not canonical_url:
+            _open_browser(snapshot_url)
         response = {
             "command": "view",
             "status": "success",
-            "url": url,
+            "url": canonical_url or snapshot_url,
+            "snapshot_url": snapshot_url,
+            "snapshot": str(html_path),
             "model": str(glb_a),
+            "project_viewer": project_viewer,
+            "viewer_capabilities": viewer_capabilities(
+                project_viewer,
+                has_parts=bool(recorded and recorded.get("parts")),
+                has_agent_view=bool(recorded and recorded.get("preview_png")),
+                has_review=bool(review),
+            ),
+            "context": viewer_handoff_context(
+                layout,
+                version=recorded["version"] if recorded else None,
+                revision_id=revision_id if retained_review else None,
+                label=label_a,
+                source=source_display,
+            ),
         }
+        if auto_initialized:
+            response["project_initialized"] = True
         if review:
             response["mode"] = "validation" if with_validation else "spec"
             response["review"] = True
@@ -3962,6 +4201,7 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
         click.echo(json.dumps(response))
         return
 
+    validate_project_for_view()
     phase_recorder = ComparisonPhaseRecorder()
     with phase_recorder.observe("source_loading"):
         glb_a, shape_a, err = _resolve_to_glb_and_shape(file)
@@ -4040,8 +4280,38 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
                 "Loaded inputs did not include B-rep shapes.",
             )
 
+    layout, auto_initialized = ensure_project_for_view()
+    recorded_a = resolve_recorded_version_assets(layout, file)
+    recorded_b = resolve_recorded_version_assets(layout, file_b)
+    default_a, default_b = _diff_display_labels(glb_a, glb_b)
+    label_a = recorded_a["label"] if recorded_a and recorded_a.get("label") else default_a
+    label_b = recorded_b["label"] if recorded_b and recorded_b.get("label") else default_b
+    source_a = layout.response_path(Path(file))
+    source_b = layout.response_path(Path(file_b))
+    view_id = live.make_view_id()
+    diff_context = build_viewer_context(
+        root=layout.build_root,
+        label=f"{label_a} vs {label_b}",
+        kind="diff",
+        version=recorded_b["version"] if recorded_b else None,
+        view_id=view_id,
+        models={
+            "a": {
+                "version": recorded_a["version"] if recorded_a else None,
+                "label": label_a,
+                "source": source_a,
+            },
+            "b": {
+                "version": recorded_b["version"] if recorded_b else None,
+                "label": label_b,
+                "source": source_b,
+            },
+        },
+        ensure_live_url=True,
+    )
+
     with phase_recorder.observe("viewer_generation"):
-        html_path, url, mode = _render_diff(
+        html_path, snapshot_url, mode = _render_diff(
             glb_a,
             glb_b,
             overlay=overlay,
@@ -4050,17 +4320,53 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
             diff_side_png=png_path,
             diff_overlay_png=overlay_png_path,
             diff_volume_png=volume_png_path,
+            parts=recorded_b["parts"] if recorded_b else None,
+            groups=recorded_b["groups"] if recorded_b else None,
+            previous_parts=recorded_a["parts"] if recorded_a else None,
+            viewer_context=diff_context,
+            label_a=label_a,
+            label_b=label_b,
         )
+
+    project_viewer = live.handoff_view(
+        layout.build_root,
+        html_path,
+        label=f"{label_a} vs {label_b}",
+        kind="diff",
+        view_id=view_id,
+        metadata={"mode": mode, "source_a": source_a, "source_b": source_b},
+        open_browser=True,
+    )
+    canonical_url = project_viewer.get("url")
+    if not canonical_url:
+        _open_browser(snapshot_url)
 
     response = {
         "command": "view",
         "status": "success",
         "mode": mode,
-        "url": url,
+        "url": canonical_url or snapshot_url,
+        "snapshot_url": snapshot_url,
+        "snapshot": str(html_path),
         "model_a": str(glb_a),
         "model_b": str(glb_b),
+        "project_viewer": project_viewer,
+        "viewer_capabilities": viewer_capabilities(
+            project_viewer,
+            has_b=True,
+            has_parts=bool(recorded_b and recorded_b.get("parts")),
+            has_agent_view=bool(png_path or overlay_png_path or volume_png_path),
+            has_review=bool(review),
+        ),
+        "context": viewer_handoff_context(
+            layout,
+            version=recorded_b["version"] if recorded_b else None,
+            label=f"{label_a} vs {label_b}",
+        ),
         "comparison_phases": phase_recorder.entries,
     }
+    if auto_initialized:
+        response["project_initialized"] = True
     if review:
         response["review"] = True
 
@@ -4077,6 +4383,4 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
     if volume_png_path is not None:
         response["volume_png"] = str(volume_png_path)
 
-    response["url"] = url
-    _open_browser(url)
     click.echo(json.dumps(response))
