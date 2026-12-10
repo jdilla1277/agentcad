@@ -36,6 +36,10 @@ for the baseline, caveats, and next evaluations.
 
 ## Quick start
 
+For separate local CLI, local MCP, remote CLI, remote MCP, and API instructions,
+see [Choose an AgentCAD setup](docs/setup/README.md). Cloud guides describe the
+production API, self-service keys, and mode-specific capabilities.
+
 Install agentcad, then paste this into Claude Code, Cursor, or any coding agent:
 
 ```
@@ -124,6 +128,7 @@ and edits:
   select features, and perform bounded or validated editing operations
 - **[CAD recipes](recipes/)** — reusable features and models to copy and adapt,
   starting with a PCB enclosure with board supports and connector openings
+- **`sketch_regions(...)` + `show_regions(...)`** — Fusion-style profile picking: overlapping 2D shapes and lines become numbered enclosed regions on a labeled PNG map; extrude the ones you pick with `extrude([regions[0], regions[2]], amount=5)`, or select by a point inside with `regions.at((x, y))` so parameter changes don't renumber your picks
 
 ### Validate
 
@@ -314,16 +319,20 @@ preservation separately.
 For native tool integration with Claude Code, Cursor, or Windsurf:
 
 ```bash
-pip install agentcad[mcp]
+pip install 'agentcad[mcp]'
 ```
 
 Extras combine: `pip install "agentcad[mcp,cadquery]"` installs both.
 
-Add to `.mcp.json`:
+For Claude Code, add to `.mcp.json` and use the absolute path to your virtual
+environment's Python:
 
 ```json
-{"agentcad": {"command": "python", "args": ["-m", "agentcad.mcp"]}}
+{"mcpServers": {"agentcad": {"command": "/absolute/path/to/.venv/bin/python", "args": ["-m", "agentcad.mcp"]}}}
 ```
+
+Other hosts use their own configuration format. See the
+[local MCP guide](docs/setup/local-mcp.md) for a Codex example and connection checks.
 
 For local STEP/STP/BREP files, call `import_cad` with `file`, `cwd`, and
 `initialize=True` to start a project. Imports prepare typed geometry IDs,
@@ -472,3 +481,14 @@ using `--send-diagnostics reviewed.json --send`, or use the viewer's diagnostic
 panel. No diagnostics are automatically attached to observations. Local MCP's
 `feedback` tool follows the same policy and accepts report text directly.
 See `agentcad docs feedback` for scope, file/stdin input and upload receipts.
+
+## Experimental local geometry search
+
+Local CLI and MCP can opt in to exact filters over a saved version's parts,
+placements, faces and edges. Use `inspect --experimental-geometry-search
+--query '{"kind":"face","where":{"surface_type":"plane"}}'` or MCP
+`inspect(..., experimental_geometry_search=True, query={...})`.
+Search is WIP and requires opt-in on each call. Results include retained
+pagination and complete candidate-manifest retrieval; named-feature recognition
+and shape similarity remain unavailable. See [geometry search](docs/geometry-search.md)
+and `agentcad docs inspect` for the query contract and limits.

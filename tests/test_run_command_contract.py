@@ -611,8 +611,17 @@ def test_run_dry_run_failure_without_label_uses_placeholder_hint(runner, isolate
     payload = json.loads(result.stdout)
     assert payload["status"] == "validation_error"
     _assert_no_step(payload, None)
-    assert "agentcad run script.py --label LABEL" in payload["next_actions"]
+    retry = shlex.split(payload["next_actions"][0])
+    assert retry[:5] == ["agentcad", "run", "script.py", "--label", "LABEL"]
+    assert "--dry-run" in retry and "--no-daemon" in retry
     assert "None" not in " ".join(payload["next_actions"])
+    # Repair the source and follow the advice: a diagnostic-only request must
+    # not become a materialized version just because its first attempt failed.
+    _write_script(isolated_dir)
+    repaired = runner.invoke(cli, retry[1:])
+    assert repaired.exit_code == 0, repaired.output
+    _assert_no_step(json.loads(repaired.stdout), "LABEL")
+    assert json.loads((isolated_dir / "agentcad.json").read_text())["versions"] == []
 
 
 def test_run_dry_run_without_label_omits_label_from_daemon_argv(

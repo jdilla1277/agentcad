@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentCAD images</title>
+<style>
+:root{color-scheme:light dark;font:14px/1.5 system-ui,sans-serif;color:var(--color-text-primary,CanvasText);background:var(--color-background-primary,Canvas)}
+*{box-sizing:border-box}body{margin:0;padding:14px}h1{font-size:18px;margin:0}header{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+button{font:inherit;color:inherit;background:transparent;border:1px solid #8886;border-radius:7px;padding:5px 10px;cursor:pointer}button[aria-pressed=true]{background:var(--color-background-secondary,#8882);border-color:currentColor}button:focus-visible{outline:2px solid Highlight;outline-offset:2px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}figure{margin:12px 0 0}#viewport{overflow:auto;border:1px solid #8885;border-radius:8px;background:white}img{display:block;width:100%;height:auto;max-height:480px;object-fit:contain;margin:auto}#viewport.actual img{width:auto;max-width:none;max-height:none}figcaption{margin-top:8px;color:var(--color-text-secondary,GrayText)}#notice{margin:10px 0 0}#notice:empty{display:none}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header><h1 id="title">AgentCAD images</h1><button id="size" type="button" aria-pressed="false" hidden>Actual size</button></header>
+<p id="notice" role="status" aria-live="polite">Waiting for AgentCAD…</p>
+<nav id="views" aria-label="Image views" hidden></nav>
+<figure id="figure" hidden><div id="viewport"><img id="image" alt=""></div><figcaption id="caption"></figcaption></figure>
+</main>
+<script>
+(() => {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const image = byId('image'), viewport = byId('viewport');
+  let images = [], selected = 0, entity = '', initialized = false;
+  function send(message) { window.parent.postMessage(message, '*'); }
+  function resize() {
+    if (initialized) send({jsonrpc:'2.0',method:'ui/notifications/size-changed',params:{height:document.documentElement.scrollHeight}});
+  }
+  function select(index) {
+    selected = index;
+    const item = images[index];
+    viewport.classList.remove('actual');
+    byId('size').textContent = 'Actual size';
+    byId('size').setAttribute('aria-pressed','false');
+    image.alt = [entity, item.label].filter(Boolean).join(' — ');
+    image.src = 'data:image/png;base64,' + item.data;
+    byId('caption').textContent = [entity, item.label].filter(Boolean).join(' · ');
+    [...byId('views').children].forEach((button,i) => button.setAttribute('aria-pressed',String(i === index)));
+  }
+  function showResult(result) {
+    images = []; selected = 0;
+    image.removeAttribute('src');
+    byId('figure').hidden = true; byId('size').hidden = true; byId('views').hidden = true;
+    byId('views').replaceChildren();
+    const payload = result && result._meta && result._meta['agentcad/imageViewer'];
+    if (!payload) {
+      const failed = result && (result.isError || result.structuredContent && ['error','failed'].includes(result.structuredContent.status));
+      byId('notice').textContent = failed ? 'AgentCAD could not complete this request. See the tool response for details.' : 'This request returned no preview images. Measurements and other results remain in the tool response.';
+      resize(); return;
+    }
+    byId('title').textContent = payload.title || 'AgentCAD images';
+    entity = typeof payload.entity_id === 'string' ? payload.entity_id : '';
+    images = (Array.isArray(payload.images) ? payload.images : []).filter(item => item && item.mimeType === 'image/png' && typeof item.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(item.data));
+    if (!images.length) {
+      byId('notice').textContent = payload.operation_status === 'error' || payload.operation_status === 'failed' ? 'AgentCAD could not complete this request. See the tool response for details.' : (payload.errors && payload.errors.length ? 'The saved images could not be prepared for this viewer. See the tool response for saved image references.' : 'This request returned no preview images. Measurements and other results remain in the tool response.');
+      resize(); return;
+    }
+    byId('notice').textContent = payload.errors && payload.errors.length ? 'Some views could not be shown. Saved image references remain in the tool response.' : '';
+    images.forEach((item,index) => {
+      const button = document.createElement('button'); button.type = 'button';
+      button.textContent = item.label || 'Image ' + (index + 1);
+      button.addEventListener('click', () => select(index)); byId('views').append(button);
+    });
+    byId('views').hidden = images.length < 2;
+    byId('figure').hidden = false; byId('size').hidden = false;
+    select(0); resize();
+  }
+  image.addEventListener('load', resize);
+  image.addEventListener('error', () => {
+    byId('notice').textContent = 'This image could not be displayed. See the tool response for its saved image reference.'; resize();
+  });
+  byId('size').addEventListener('click', () => {
+    const actual = viewport.classList.toggle('actual');
+    byId('size').textContent = actual ? 'Fit image' : 'Actual size';
+    byId('size').setAttribute('aria-pressed',String(actual)); resize();
+  });
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent) return;
+    const message = event.data;
+    if (!message || message.jsonrpc !== '2.0') return;
+    if (message.id === 'agentcad-images-init') {
+      if (message.error) { byId('notice').textContent = 'The host could not initialize the image viewer.'; return; }
+      if (message.result) {
+        initialized = true;
+        send({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}}); resize();
+      }
+    } else if (message.method === 'ui/notifications/tool-result') showResult(message.params);
+    else if (message.method === 'ui/notifications/tool-cancelled') {
+      showResult({isError:true});
+      byId('notice').textContent = 'This request was cancelled.';
+    } else if (message.method === 'ui/resource-teardown' && message.id !== undefined) {
+      send({jsonrpc:'2.0',id:message.id,result:{}});
+    }
+  });
+  if (window.parent !== window) {
+    send({jsonrpc:'2.0',id:'agentcad-images-init',method:'ui/initialize',params:{protocolVersion:'2026-01-26',appInfo:{name:'agentcad-images',version:'1.0.0'},appCapabilities:{availableDisplayModes:['inline']}}});
+  } else byId('notice').textContent = 'Open this viewer through an AgentCAD tool in an MCP Apps-capable client.';
+})();
+</script>
+</body>
+</html>

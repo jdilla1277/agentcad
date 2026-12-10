@@ -350,3 +350,93 @@ def test_run_mcp_dry_run_without_output_omits_label(monkeypatch):
         ],
         "/tmp/project",
     )]
+
+# Workspace delivery is a separate outcome from CAD/attachment success.
+def _delivery_png(tmp_path):
+    import base64
+    p = tmp_path / 'saved.png'
+    p.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
+    return p
+
+
+def test_render_returns_hash_pinned_images_and_delivers_all_views(tmp_path, monkeypatch):
+    from agentcad.image_delivery import image_reference
+    p = _delivery_png(tmp_path)
+    second = tmp_path / 'second.png'; second.write_bytes(p.read_bytes() + b'different view')
+    workspace = tmp_path / 'chat workspace'; workspace.mkdir()
+    monkeypatch.setattr(server, '_invoke', lambda *a, **kw: {
+        'status': 'success', 'renders': {'front': str(p), 'right': str(second)}})
+    result = server.render('part.step', 'front,right', str(tmp_path), delivery_dir=str(workspace))
+    assert result['status'] == 'success'
+    assert len(result['image_artifacts']) == 2
+    assert result['workspace_delivery']['status'] == 'copied'
+    for copied in result['workspace_delivery']['files']:
+        assert image_reference(copied['delivered_path'])['sha256'] == copied['sha256']
+
+
+def test_render_failure_to_copy_preserves_render_and_retry_reference(tmp_path, monkeypatch):
+    p = _delivery_png(tmp_path)
+    calls = []
+    def invoke(*args, **kwargs):
+        calls.append(args)
+        return {'status': 'success', 'renders': {'front': str(p)}}
+    monkeypatch.setattr(server, '_invoke', invoke)
+    missing = tmp_path / 'not shared'
+    result = server.render('part.step', 'front', str(tmp_path), delivery_dir=str(missing))
+    assert result['status'] == 'success'
+    assert result['workspace_delivery']['status'] == 'failed'
+    row = result['workspace_delivery']['files'][0]
+    assert row['delivered_path'] is None
+    assert row['retry']['tool'] == 'deliver_image'
+    workspace = tmp_path / 'new chat workspace'; workspace.mkdir()
+    arguments = {**row['retry']['arguments'], 'delivery_dir': str(workspace)}
+    copied = server.deliver_image(**arguments)
+    assert copied['status'] == 'success'
+    assert copied['workspace_delivery']['files'][0]['sha256'] == row['sha256']
+    assert len(calls) == 1  # retry did not invoke any CLI, renderer, or CAD operation
+
+
+def test_independent_delivery_rejects_changed_hash_and_preserves_files(tmp_path):
+    from agentcad.image_delivery import image_reference
+    p = _delivery_png(tmp_path)
+    ref = image_reference(p)
+    p.write_bytes(p.read_bytes() + b'changed')
+    result = server.deliver_image(file=str(p), sha256=ref['sha256'], delivery_dir=str(tmp_path), cwd=str(tmp_path))
+    assert result['status'] == 'error'
+    assert result['workspace_delivery']['status'] == 'failed'
+    assert not list(tmp_path.glob('agentcad-*.png'))
+
+
+def test_inspect_keeps_attachment_when_workspace_is_unavailable(tmp_path, monkeypatch):
+    from agentcad.image_delivery import image_reference
+    from mcp.types import CallToolResult
+    p = _delivery_png(tmp_path); ref = image_reference(p)
+    payload = {'command': 'inspect', 'status': 'success', 'image': {
+        'status': 'success', 'png': str(p), 'png_sha256': ref['sha256']}}
+    monkeypatch.setattr(server, '_invoke', lambda *a, **kw: payload)
+    result = server.inspect('part.step', str(tmp_path), image=True, delivery_dir=str(tmp_path / 'missing'))
+    assert isinstance(result, CallToolResult)
+    assert [block.type for block in result.content] == ['text', 'image']
+    body = json.loads(result.content[0].text)
+    assert body['status'] == 'success'
+    assert body['image']['status'] == 'success'
+    assert body['workspace_delivery']['status'] == 'failed'
+
+
+def test_inspect_delivery_with_report_is_explicitly_rejected_before_cad(tmp_path, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail('invalid delivery mode must not run CAD')
+    monkeypatch.setattr(server, '_invoke', forbidden)
+    result = server.inspect('part.step', str(tmp_path), report=True, delivery_dir=str(tmp_path))
+    assert result['status'] == 'error'
+    assert result['reason'] == 'invalid_workspace_delivery_mode'
+
+
+def test_render_workspace_parameter_and_delivery_retry_are_discoverable():
+    import asyncio
+    tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+    assert 'deliver_image' in tools
+    assert 'delivery_dir' in tools['inspect'].inputSchema['properties']
+    assert 'delivery_dir' in tools['render'].inputSchema['properties']
+    assert tools['deliver_image'].inputSchema['additionalProperties'] is False
+    assert 'delivery_dir' not in tools['cloud_render'].inputSchema['properties']
