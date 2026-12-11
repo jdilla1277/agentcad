@@ -3035,15 +3035,21 @@ def _run_impl(
                 except Exception:
                     prev_glb_path = None
 
-    lifecycle.meta["viewer_context"] = {
-        "version": version_num, "label": label,
-        "models": {
+    from agentcad.canonical_viewer import build_viewer_context, viewer_capabilities
+
+    lifecycle.meta["viewer_context"] = build_viewer_context(
+        root=get_project().build_root,
+        label=label,
+        kind="version",
+        version=version_num,
+        models={
             "a": {"version": prev["version"], "label": prev["label"]} if prev_glb_path else {
                 "version": version_num, "label": label,
             },
             **({"b": {"version": version_num, "label": label}} if prev_glb_path else {}),
         },
-    }
+        ensure_live_url=bool(open_view and not fast_path),
+    )
     viewer_path = version_dir / "viewer.html"
     if not fast_path:
         _heartbeat("writing viewer.html…")
@@ -3215,6 +3221,12 @@ def _run_impl(
         output_json["hint"] = hint
     if project_viewer:
         output_json["project_viewer"] = project_viewer
+        output_json["viewer_capabilities"] = viewer_capabilities(
+            project_viewer,
+            has_b=bool(prev_glb_path),
+            has_parts=bool(parts_output or part_changes),
+            has_agent_view=bool(preview_meta or diff_meta),
+        )
     _timings["total_ms"] = round((time.perf_counter() - _t_total_start) * 1000)
     output_json["timings"] = _timings
     output_json["completed_phases"] = list(_phase_tracker.completed)

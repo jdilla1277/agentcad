@@ -749,9 +749,8 @@ def test_failed_revision_opens_viewer_with_the_same_receipt(runner, isolated_dir
     payload = json.loads(viewed.stdout)
     assert payload["mode"] == "checks"
     assert payload["revision_id"] == revision
-    from urllib.parse import urlparse, unquote
-
-    html = Path(unquote(urlparse(payload["url"]).path)).read_text()
+    assert payload["url"].startswith("http://127.0.0.1:")
+    html = Path(payload["snapshot"]).read_text()
     assert '"change_receipt"' in html
     assert '"expected_mm": 80' in html
     assert '"validation_state": "invalid"' in html
