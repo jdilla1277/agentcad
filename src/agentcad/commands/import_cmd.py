@@ -844,7 +844,11 @@ def _import_impl(file, label, init_flag, open_view, auto_diff, runtime,
         cand = get_project().version_dir(prev) / "output.glb"
         if cand.exists():
             prev_glb = cand
-    from agentcad.canonical_viewer import build_viewer_context, viewer_capabilities
+    from agentcad.canonical_viewer import (
+        build_viewer_context,
+        viewer_capabilities,
+        viewer_handoff_context,
+    )
 
     lifecycle.meta["viewer_context"] = build_viewer_context(
         root=get_project().build_root,
@@ -949,6 +953,12 @@ def _import_impl(file, label, init_flag, open_view, auto_diff, runtime,
             project_viewer,
             has_b=bool(prev_glb),
             has_agent_view=bool(preview_ok or diff_meta),
+        )
+        response["context"] = viewer_handoff_context(
+            get_project(),
+            version=version_num,
+            label=label,
+            source=get_project().response_path(version_dir / "output.step"),
         )
         if project_viewer.get("url"):
             response["hint"] = f"Live project: {project_viewer['url']} — updates automatically. Version snapshot: {response['viewer']}."

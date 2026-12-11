@@ -260,11 +260,15 @@ enough.
    retained revisions. The live viewer opens automatically and reuses an active
    tab on rebuilds. Always share `project_viewer.url` (or `url` from `view`);
    standalone HTML files (`viewer` / `snapshot`) are read-only offline snapshots.
-   Use `agentcad viewer open` to reopen the project, and `agentcad viewer status`
+   Use `agentcad viewer configure` (or MCP `viewer(action="configure", config=...)`)
+   to steer the active live tab's mode, camera preset, part isolation/ghosting,
+   comments/spec panel, or handoff note without spawning another viewer. Use
+   `agentcad viewer open` to reopen the project, and `agentcad viewer status`
    or `stop` for service diagnostics. On v2+ start with its previous/current
    comparison, then use Previous/Current, Overlay, and Parts without selecting
    files manually. Use `agentcad view old.step new.step` for an explicit
-   non-adjacent comparison.
+   non-adjacent comparison, and `agentcad review list` (or MCP `review_list` /
+   `review_reply` / `review_resolve`) to work through saved human feedback.
 
 **Read the validation report if invalid.** A `status: invalid_geometry` run
    already carries `validation`: the failing layer, free edges by ID with
@@ -600,6 +604,7 @@ Write the specification before building; run `check-spec` during Validate.
 |---------|---------|
 | `agentcad export STEP --format stl,glb` | Post-hoc mesh export |
 | `agentcad viewer open` | Open the live project review artifact |
+| `agentcad viewer configure` | Steer mode, camera, parts, panels, or handoff note in the active live tab |
 
 `--label` names a version; read the generated file from `outputs.step`.
 `--output` remains a deprecated compatibility alias and is not a path option.

@@ -397,3 +397,136 @@ def test_reused_live_tab_preserves_handoff_mode_and_camera_but_keeps_incremental
         finally:
             browser.close()
             live.stop_service()
+
+
+@pytest.mark.browser
+@pytest.mark.timeout(240)
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_live_tab_steering_via_viewer_configure_and_draft_protection(
+    engine, runner, isolated_dir, monkeypatch
+):
+    """PR 2 (#290): `agentcad viewer configure` steers the open live tab in place
+    (mode, camera preset, parts isolate/ghost, comments panel, handoff banner),
+    waits while a human has an unsent comment draft, and does not clobber user
+    state on subsequent incremental builds."""
+    if os.environ.get("AGENTCAD_BROWSER_SMOKE") != "1":
+        pytest.skip("set AGENTCAD_BROWSER_SMOKE=1")
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    _invoke(runner, "init", "--name", "steer-live-smoke", "--no-agent-setup")
+    (isolated_dir / "assembly.py").write_text(
+        'show_object(Box(30, 20, 6), id="base", name="Base")\n'
+        'show_object(Pos(0, 0, 6) * Box(12, 12, 8), id="lid", name="Lid")\n'
+    )
+    _invoke(runner, "run", "assembly.py", "--label", "assy-v1", "--no-preview", "--no-diff", "--no-daemon")
+    (isolated_dir / "assembly.py").write_text(
+        'show_object(Box(34, 22, 6), id="base", name="Base")\n'
+        'show_object(Pos(0, 0, 6) * Box(14, 14, 10), id="lid", name="Lid")\n'
+    )
+    v2 = _invoke(runner, "run", "assembly.py", "--label", "assy-v2", "--no-preview", "--no-daemon")
+
+    with sync_playwright() as playwright:
+        browser = getattr(playwright, engine).launch(headless=True)
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(v2["project_viewer"]["url"])
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('Showing v2 · assy-v2')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            # Mark the current iframe DOM node to prove configure updates in place without reloading.
+            frame.evaluate("window.__steerMarker = 'same-iframe'")
+
+            # 1. Steer the open tab into overlay + bottom camera + open comments + handoff banner.
+            cfg1 = _invoke(
+                runner,
+                "viewer", "configure",
+                "--mode", "overlay",
+                "--camera", "bottom",
+                "--comments-open",
+                "--label", "Underside check",
+                "--note", "Inspect hollow lid cavity",
+                "--entity-id", "face_v2_001",
+            )
+            assert cfg1["reused"] is True
+            assert cfg1["opened"] is False
+            nonce1 = cfg1["viewer_config"]["config_nonce"]
+
+            frame.wait_for_function(
+                "n => window.agentcadViewer?.debugState()?.viewer_config?.config_nonce === n",
+                arg=nonce1,
+                timeout=30000,
+            )
+            assert frame.evaluate("window.__steerMarker") == "same-iframe"
+            state1 = frame.evaluate("window.agentcadViewer.debugState()")
+            assert state1["mode"] == "overlay"
+            assert state1["comments_open"] is True
+            # Bottom camera places camera below target in Three.js Y-up space.
+            assert state1["camera"]["position"][1] < state1["camera"]["target"][1]
+            assert frame.locator("#agent-handoff-banner.visible").is_visible()
+            assert "Underside check" in frame.locator("#agent-handoff-banner-label").text_content()
+            assert "Inspect hollow lid cavity" in frame.locator("#agent-handoff-banner-note").text_content()
+            assert "face_v2_001" in frame.locator("#agent-handoff-banner-ids").text_content()
+
+            # 2. Protect an unsent comment draft while a new agent configure arrives.
+            frame.click("#btn-single-b")
+            frame.click("#new-comment-btn")
+            box = frame.locator("#canvas").bounding_box()
+            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            frame.locator("#comment-composer.open").wait_for(timeout=10000)
+            frame.fill("#comment-text", "Unsent human draft in progress")
+
+            cfg2 = _invoke(
+                runner,
+                "viewer", "configure",
+                "--mode", "single-a",
+                "--camera", "top",
+                "--comments-closed",
+            )
+            nonce2 = cfg2["viewer_config"]["config_nonce"]
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('Finish or save your comment')",
+                timeout=20000,
+            )
+            assert frame.locator("#comment-text").input_value() == "Unsent human draft in progress"
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "single-b"
+
+            # 3. Once the human cancels the draft, the queued config applies automatically!
+            frame.click("#cancel-comment-btn")
+            frame.wait_for_function(
+                "n => window.agentcadViewer?.debugState()?.viewer_config?.config_nonce === n",
+                arg=nonce2,
+                timeout=30000,
+            )
+            state2 = frame.evaluate("window.agentcadViewer.debugState()")
+            assert state2["mode"] == "single-a"
+            assert state2["comments_open"] is False
+            assert state2["camera"]["position"][1] > state2["camera"]["target"][1]
+
+            # 4. Steer part isolation + ghosting in place on Current (single-b).
+            cfg3 = _invoke(
+                runner,
+                "viewer", "configure",
+                "--mode", "single-b",
+                "--isolate", "lid",
+                "--focus", "lid",
+                "--ghost-rest",
+            )
+            nonce3 = cfg3["viewer_config"]["config_nonce"]
+            frame.wait_for_function(
+                "n => window.agentcadViewer?.debugState()?.viewer_config?.config_nonce === n",
+                arg=nonce3,
+                timeout=30000,
+            )
+            state3 = frame.evaluate("window.agentcadViewer.debugState()")
+            assert state3["mode"] == "single-b"
+            assert state3["ghost_rest"] is True
+            assert {p["id"]: p for p in state3["parts"]}["lid"]["isolated"] is True
+            assert not errors
+        finally:
+            browser.close()
+            live.stop_service()

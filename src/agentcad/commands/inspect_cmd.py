@@ -496,6 +496,13 @@ def inspect_cmd(
         except ValueError as exc:
             _emit({"command": "inspect", "status": "error", "message": str(exc)}, exit_code=1)
             return
+        from agentcad.canonical_viewer import resolve_recorded_version_assets, viewer_handoff_context
+
+        layout = get_project()
+        recorded = resolve_recorded_version_assets(layout, file)
+        view_action = f"agentcad view {shlex.quote(file)}" + (f" --entity-id {shlex.quote(entity_id)}" if entity_id else "")
+        if layout.configured:
+            view_action += " --build-dir " + shlex.quote(str(layout.build_root))
         payload = {
             "command": "inspect", "status": "success",
             "geometry_manifest": summary(file, saved), "entity": selected,
@@ -503,6 +510,25 @@ def inspect_cmd(
                 "backend": "build123d",
                 "call": f"geometry.pick_{selected['kind']}({entity_id!r})",
             } if selected and selected["kind"] in ("face", "edge") and len(selected["occurrence_ids"]) <= 1 else None,
+            "context": viewer_handoff_context(
+                layout,
+                version=recorded["version"] if recorded else None,
+                label=recorded["label"] if recorded else None,
+                source=layout.response_path(Path(file)),
+                selected_ids=[entity_id] if entity_id else None,
+            ),
+            "viewer_handoff": {
+                "command": view_action,
+                "mcp": {
+                    "tool": "view",
+                    "arguments": {
+                        "file": file,
+                        "cwd": str(layout.project_root),
+                        **({"config": {"handoff": {"selected_entity_ids": [entity_id]}}} if entity_id else {}),
+                        **({"build_dir": str(layout.build_root)} if layout.configured else {}),
+                    },
+                },
+            },
             "next_actions": ["agentcad docs editing — load this baseline with load_geometry; part/occurrence records link to their members"],
         }
         image_action = f"agentcad inspect {shlex.quote(file)}" + (f" --id {entity_id}" if entity_id else "") + " --image"
@@ -1074,6 +1100,16 @@ def _inspect_tier0_impl(
     if notes:
         payload["notes"] = notes
 
+    from agentcad.canonical_viewer import resolve_recorded_version_assets, viewer_handoff_context
+
+    layout = get_project()
+    recorded = resolve_recorded_version_assets(layout, file_path)
+    payload["context"] = viewer_handoff_context(
+        layout,
+        version=recorded["version"] if recorded else None,
+        label=recorded["label"] if recorded else None,
+        source=layout.response_path(Path(file_path)),
+    )
     payload["validation_phases"] = tracker.entries
 
     _emit(payload, exit_code=0)

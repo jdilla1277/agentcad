@@ -299,10 +299,31 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   }
   #viewer-tools #comment-toggle-btn.active { background: #1b75bb; border-color: #1b75bb; color: #fff; }
   #comment-toggle-btn[disabled] { opacity: .5; cursor: not-allowed; }
-  #offline-snapshot-banner {
+  #viewer-banners {
     position: absolute; bottom: 80px; left: 16px; z-index: 36;
+    display: flex; flex-direction: column; gap: 6px; align-items: flex-start;
+    max-width: min(540px, calc(var(--viewer-width, 100vw) - 32px));
+    pointer-events: none;
+  }
+  #viewer-banners > * { pointer-events: auto; }
+  #agent-handoff-banner {
+    display: none; align-items: flex-start; gap: 10px;
+    padding: 8px 12px; border: 1px solid #1b75bb; border-radius: 6px;
+    background: rgba(240,247,255,0.96); color: #16324f;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.12); font: 11px monospace;
+  }
+  #agent-handoff-banner.visible { display: flex; }
+  #agent-handoff-banner .body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  #agent-handoff-banner .ids { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  #agent-handoff-banner .id-pill {
+    padding: 1px 5px; border-radius: 4px; background: rgba(27,117,187,0.12); color: #155c93;
+  }
+  #agent-handoff-banner button {
+    border: 1px solid rgba(27,117,187,0.3); border-radius: 4px; background: #fff;
+    color: #16324f; cursor: pointer; font: 11px monospace; padding: 2px 6px;
+  }
+  #offline-snapshot-banner {
     display: none; align-items: center; flex-wrap: wrap; gap: 8px;
-    max-width: min(520px, calc(var(--viewer-width, 100vw) - 32px));
     padding: 8px 12px; border: 1px solid #d4a72c; border-radius: 6px;
     background: rgba(255,250,235,0.96); color: #5c4308;
     box-shadow: 0 2px 10px rgba(0,0,0,0.12); font: 11px monospace;
@@ -566,10 +587,20 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   <button id="fit-view-btn" title="Center and fit the visible model">Fit view</button>
   <button id="comment-toggle-btn" aria-expanded="false" aria-controls="comments-panel" title="Open comments, then choose + New comment (or press C)">Comments</button>
 </div>
-<div id="offline-snapshot-banner" role="status" aria-live="polite">
-  <strong>Offline snapshot</strong>
-  <span id="offline-snapshot-text">Read-only file preview. Open the live viewer to leave persistent comments.</span>
-  <a id="offline-live-link" target="_blank" rel="noopener" style="display:none;">Open live viewer ↗</a>
+<div id="viewer-banners">
+  <div id="agent-handoff-banner" role="status" aria-live="polite">
+    <div class="body">
+      <strong id="agent-handoff-banner-label"></strong>
+      <span id="agent-handoff-banner-note"></span>
+      <div class="ids" id="agent-handoff-banner-ids"></div>
+    </div>
+    <button id="agent-handoff-dismiss-btn" type="button" title="Dismiss handoff note" aria-label="Dismiss handoff note">×</button>
+  </div>
+  <div id="offline-snapshot-banner" role="status" aria-live="polite">
+    <strong>Offline snapshot</strong>
+    <span id="offline-snapshot-text">Read-only file preview. Open the live viewer to leave persistent comments.</span>
+    <a id="offline-live-link" target="_blank" rel="noopener" style="display:none;">Open live viewer ↗</a>
+  </div>
 </div>
 <div id="info">drag to orbit · Shift + drag to pan · scroll to zoom</div>
 <button id="pause-btn" title="Pause / play rotation">&#9646;&#9646;</button>
@@ -644,6 +675,8 @@ const GROUPS = __GROUPS_JSON__;
 const REVIEW = __REVIEW_JSON__;
 const PART_REVIEW = __PART_REVIEW_JSON__;
 const VIEWER_CONTEXT = __VIEWER_CONTEXT_JSON__;
+const VIEWER_CONFIG = __VIEWER_CONFIG_JSON__;
+let activeViewerConfig = VIEWER_CONFIG;
 const COMMENT_PARTS = [...new Map([...__COMMENT_PARTS_JSON__, ...PARTS].map(p => [p.id, p])).values()];
 
 const hasB = MODEL_B_URL.length > 0;
@@ -675,6 +708,7 @@ window.agentcadViewer = {
   debugState: viewerDebugState,
   captureState: captureLiveState,
   restoreState: restoreLiveState,
+  applyConfig: applyViewerConfig,
   lastState: null,
 };
 
@@ -777,6 +811,23 @@ window.addEventListener('message', event => {
     const fallback = restoreLiveState(event.data.state, { handoff: Boolean(event.data.handoff) });
     renderFrame();
     tellProject('agentcad:restored', {fallback});
+  } else if (event.data?.type === 'agentcad:configure') {
+    const commentBusy = reviewBusy();
+    if (exportBtn.disabled || commentBusy) {
+      tellProject('agentcad:configured', {
+        applied: false,
+        busy: true,
+        busyReason: commentBusy ? 'Finish or save your comment to apply viewer update' : 'Waiting for GIF export',
+      });
+      return;
+    }
+    const warnings = applyViewerConfig(event.data.config);
+    renderFrame();
+    tellProject('agentcad:configured', {
+      applied: true,
+      nonce: event.data.config?.config_nonce || null,
+      warnings,
+    });
   }
 });
 
@@ -1313,6 +1364,8 @@ function viewerDebugState() {
       };
     }),
     ghost_rest: partState.ghostRest,
+    viewer_config: activeViewerConfig,
+    comments_open: document.getElementById('comments-panel').classList.contains('open'),
   };
 }
 
@@ -3200,7 +3253,186 @@ function attach(scene, url, { material, onMesh, alignToCenter=false }) {
   });
 }
 
-function fitCamera(box=combinedBox, preserveDirection=false) {
+const CAMERA_PRESETS = {
+  iso: [1.2, 0.8, 1.2],
+  lower_iso: [1.2, -0.8, 1.2],
+  top: [0, 1, 0.001],
+  bottom: [0, -1, 0.001],
+  front: [0, 0, 1],
+  back: [0, 0, -1],
+  right: [1, 0, 0],
+  left: [-1, 0, 0],
+};
+
+function renderAgentHandoffBanner(handoff) {
+  const banner = document.getElementById('agent-handoff-banner');
+  const labelEl = document.getElementById('agent-handoff-banner-label');
+  const noteEl = document.getElementById('agent-handoff-banner-note');
+  const idsEl = document.getElementById('agent-handoff-banner-ids');
+  if (!banner) return;
+  const label = handoff && handoff.label ? String(handoff.label) : '';
+  const note = handoff && handoff.note ? String(handoff.note) : '';
+  const ids = Array.isArray(handoff && handoff.selected_entity_ids) ? handoff.selected_entity_ids : [];
+  const duplicatedByPartReview = Boolean(
+    PART_REVIEW
+    && !ids.length
+    && label === (PART_REVIEW.review_label || '')
+    && note === (PART_REVIEW.note || '')
+  );
+  if ((!label && !note && !ids.length) || duplicatedByPartReview) {
+    banner.classList.remove('visible');
+    return;
+  }
+  labelEl.textContent = label || 'Agent view';
+  noteEl.textContent = note;
+  noteEl.style.display = note ? '' : 'none';
+  idsEl.textContent = '';
+  for (const id of ids) {
+    const pill = document.createElement('span');
+    pill.className = 'id-pill';
+    pill.textContent = String(id);
+    idsEl.appendChild(pill);
+  }
+  idsEl.style.display = ids.length ? 'flex' : 'none';
+  banner.classList.add('visible');
+}
+
+document.getElementById('agent-handoff-dismiss-btn')?.addEventListener('click', () => {
+  document.getElementById('agent-handoff-banner')?.classList.remove('visible');
+});
+
+function boxForPartIds(partIds) {
+  const meshes = partIds.flatMap(id => partObjects.get(id) || []);
+  const box = new THREE.Box3();
+  for (const mesh of meshes) box.expandByObject(mesh);
+  return box;
+}
+
+function visibleModelBox() {
+  const models = splitMode ? [reviewSplitModelA, reviewSplitModelB]
+    : currentMode === 'overlay' ? [overlayModelA, overlayModelB]
+    : [currentMode === 'single-b' ? reviewModelB : reviewModelA];
+  const box = new THREE.Box3();
+  for (const model of models) {
+    model?.traverseVisible(mesh => {
+      if (mesh.isMesh) box.expandByObject(mesh);
+    });
+  }
+  return box.isEmpty() ? combinedBox : box;
+}
+
+function applyViewerConfig(config) {
+  const warnings = [];
+  if (!config || typeof config !== 'object') return warnings;
+  activeViewerConfig = config;
+
+  if (config.mode) {
+    const btn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === config.mode);
+    if (btn && !btn.disabled) {
+      setMode(config.mode);
+    } else {
+      warnings.push(`Mode '${config.mode}' is unavailable in this viewer`);
+    }
+  }
+
+  let focusIds = [];
+  if (config.parts && typeof config.parts === 'object') {
+    const p = config.parts;
+    const knownParts = new Set(PARTS.map(item => item.id));
+    if (Array.isArray(p.isolated) || Array.isArray(p.isolated_groups)) {
+      const nextIsolated = new Set();
+      for (const id of p.isolated || []) {
+        if (knownParts.has(id)) nextIsolated.add(id);
+      }
+      for (const gid of p.isolated_groups || []) {
+        for (const id of groupPartIds(gid)) nextIsolated.add(id);
+      }
+      partState.isolated = nextIsolated;
+    }
+    if (Array.isArray(p.hidden) || Array.isArray(p.hidden_groups)) {
+      const nextHidden = new Set();
+      for (const id of p.hidden || []) {
+        if (knownParts.has(id)) nextHidden.add(id);
+      }
+      for (const gid of p.hidden_groups || []) {
+        for (const id of groupPartIds(gid)) nextHidden.add(id);
+      }
+      partState.hidden = nextHidden;
+    }
+    if ('ghost_rest' in p && typeof p.ghost_rest === 'boolean') {
+      partState.ghostRest = p.ghost_rest;
+    }
+    if ('selected' in p) {
+      partState.selected = p.selected && knownParts.has(p.selected) ? p.selected : null;
+    }
+    if (p.focus && knownParts.has(p.focus)) {
+      partState.focus = p.focus;
+      partState.selected = p.focus;
+      focusIds = [p.focus];
+    } else if (p.focus_group) {
+      const ids = groupPartIds(p.focus_group);
+      if (ids.length) {
+        partState.focus = ids[0];
+        partState.selected = ids[0];
+        focusIds = ids;
+      }
+    }
+    applyPartState();
+  }
+
+  if (config.camera && typeof config.camera === 'object') {
+    setAutoRotate(false);
+    const cam = config.camera;
+    if (cam.preset && CAMERA_PRESETS[cam.preset]) {
+      const dir = new THREE.Vector3(...CAMERA_PRESETS[cam.preset]).normalize();
+      const targetBox = focusIds.length ? boxForPartIds(focusIds) : visibleModelBox();
+      fitCamera(targetBox.isEmpty() ? combinedBox : targetBox, false, dir);
+    } else if (
+      Array.isArray(cam.position) && cam.position.length === 3 && cam.position.every(Number.isFinite)
+      && Array.isArray(cam.target) && cam.target.length === 3 && cam.target.every(Number.isFinite)
+    ) {
+      controls.enableDamping = false;
+      controls.update();
+      camera.position.fromArray(cam.position);
+      controls.target.fromArray(cam.target);
+      camera.lookAt(controls.target);
+      controls.update();
+      controls.enableDamping = true;
+    }
+  } else if (focusIds.length) {
+    focusPartIds(focusIds);
+  }
+
+  if (config.panels && typeof config.panels === 'object') {
+    if (typeof config.panels.spec_open === 'boolean') {
+      if (config.panels.spec_open) {
+        if (hasReview) setMode('spec');
+        else warnings.push('Spec/validation panel is unavailable in this viewer');
+      } else if (currentMode === 'spec') {
+        setMode(hasB ? 'single-b' : 'single-a');
+      }
+    }
+    if (typeof config.panels.comments_open === 'boolean') {
+      if (!config.panels.comments_open) {
+        setCommentPanel(false, { preserveCamera: true });
+      } else if (reviewEnabled && !['parts', 'agent-view'].includes(currentMode)) {
+        setCommentPanel(true, { preserveCamera: true });
+      } else if (!reviewEnabled) {
+        warnings.push('Comments require the live HTTP viewer');
+      }
+    }
+  }
+
+  if ('handoff' in config) {
+    renderAgentHandoffBanner(config.handoff);
+  }
+
+  renderReviewComments();
+  publishViewerDebugState();
+  return warnings;
+}
+
+function fitCamera(box=combinedBox, preserveDirection=false, directionOverride=null) {
   if (box.isEmpty()) return;
   // Clear any pending pan/rotation before positioning the camera, so damping
   // cannot pull the model off center again after Fit view.
@@ -3209,7 +3441,8 @@ function fitCamera(box=combinedBox, preserveDirection=false) {
   controls.enableDamping = false;
   controls.autoRotate = false;
   controls.update();
-  const direction = preserveDirection ? camera.position.clone().sub(controls.target).normalize()
+  const direction = directionOverride ? directionOverride.clone().normalize()
+    : preserveDirection ? camera.position.clone().sub(controls.target).normalize()
     : new THREE.Vector3(1.2, 0.8, 1.2).normalize();
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 0.01);
@@ -3291,6 +3524,7 @@ Promise.all([
   applyPartState();
   refreshActiveReviewMarkers();
   if (partState.focus) focusPart(partState.focus);
+  if (VIEWER_CONFIG) applyViewerConfig(VIEWER_CONFIG);
   viewerReady = true;
   renderReviewComments();
   publishViewerDebugState();
@@ -3708,6 +3942,7 @@ def _render_unified(
     review=None,
     part_review=None,
     viewer_context=None,
+    viewer_config=None,
     previous_parts=None,
 ):
     """Write a unified viewer HTML embedding the given artifacts.
@@ -3740,6 +3975,7 @@ def _render_unified(
         "__REVIEW_JSON__": json.dumps(review).replace("</", "<\\/") if review else "null",
         "__PART_REVIEW_JSON__": json.dumps(part_review) if part_review else "null",
         "__VIEWER_CONTEXT_JSON__": json.dumps(viewer_context or {}),
+        "__VIEWER_CONFIG_JSON__": json.dumps(viewer_config).replace("</", "<\\/") if viewer_config else "null",
         "__COMMENT_PARTS_JSON__": json.dumps([
             {k: p[k] for k in ("id", "name") if k in p} for p in (previous_parts or [])
         ]),
@@ -3762,6 +3998,7 @@ def _render_single(
     diff_overlay_png=None,
     diff_volume_png=None,
     viewer_context=None,
+    viewer_config=None,
 ):
     """Write single-model viewer HTML. Returns (html_path, url)."""
     html_path = derived_dir("view", glb_path) / f"{glb_path.stem}_viewer.html"
@@ -3782,6 +4019,7 @@ def _render_single(
         groups=groups,
         review=review,
         viewer_context=viewer_context,
+        viewer_config=viewer_config,
     )
     return html_path, html_path.as_uri()
 
@@ -3799,6 +4037,7 @@ def _render_diff(
     groups=None,
     previous_parts=None,
     viewer_context=None,
+    viewer_config=None,
     label_a=None,
     label_b=None,
 ):
@@ -3826,6 +4065,7 @@ def _render_diff(
         groups=groups,
         review=review,
         viewer_context=viewer_context,
+        viewer_config=viewer_config,
         previous_parts=previous_parts,
     )
     return html_path, html_path.as_uri(), mode
@@ -4020,8 +4260,59 @@ def _build_review_payload(file_str, *, include_measure=False, spec_file=None, in
     "spec_file",
     help="Run check-spec with this JSON spec and open the viewer in Spec check mode.",
 )
+@click.option(
+    "--mode",
+    "viewer_mode",
+    type=click.Choice(["single-a", "single-b", "side-by-side", "overlay", "agent-view", "parts", "spec"]),
+    default=None,
+    help="Initial viewer mode override.",
+)
+@click.option(
+    "--camera",
+    "camera_preset",
+    type=click.Choice(["iso", "top", "bottom", "front", "back", "left", "right", "lower_iso"]),
+    default=None,
+    help="Initial camera preset.",
+)
+@click.option("--isolate", "isolate_ids", multiple=True, help="Part id to isolate in the viewer.")
+@click.option("--hide", "hide_ids", multiple=True, help="Part id to hide in the viewer.")
+@click.option("--focus", "focus_id", default=None, help="Part id to focus the camera on.")
+@click.option("--isolate-group", "isolate_group_ids", multiple=True, help="Group id to isolate in the viewer.")
+@click.option("--hide-group", "hide_group_ids", multiple=True, help="Group id to hide in the viewer.")
+@click.option("--focus-group", "focus_group_id", default=None, help="Group id to focus the camera on.")
+@click.option("--ghost-rest/--no-ghost-rest", default=None, help="Make non-selected parts transparent.")
+@click.option("--comments-open/--comments-closed", default=None, help="Open or close the comments panel.")
+@click.option("--spec-open/--spec-closed", default=None, help="Open or close the spec/validation panel.")
+@click.option("--label", "handoff_label", default=None, help="Short handoff banner label.")
+@click.option("--note", "handoff_note", default=None, help="Human-facing note explaining what to inspect.")
+@click.option("--entity-id", "entity_ids", multiple=True, help="Selected geometry entity ID to carry into handoff context.")
+@click.option("--config-json", default=None, help="Declarative ViewerConfig JSON object.")
+@click.option("--open/--no-open", "open_browser", default=True, help="Open or reuse the live browser tab.")
 @project_options
-def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
+def view(
+    file,
+    file_b,
+    overlay,
+    with_measure,
+    spec_file,
+    with_validation=False,
+    viewer_mode=None,
+    camera_preset=None,
+    isolate_ids=(),
+    hide_ids=(),
+    focus_id=None,
+    isolate_group_ids=(),
+    hide_group_ids=(),
+    focus_group_id=None,
+    ghost_rest=None,
+    comments_open=None,
+    spec_open=None,
+    handoff_label=None,
+    handoff_note=None,
+    entity_ids=(),
+    config_json=None,
+    open_browser=True,
+):
     """Open a GLB, STEP, or retained revision in the canonical live viewer.
 
     Routes through the local loopback HTTP viewer service with persistent
@@ -4033,6 +4324,34 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
     With two files: diff view (side-by-side by default, or --overlay for tinted overlay).
     A retained revision opens its diagnostic geometry and pinned check receipt.
     """
+    from agentcad.viewer_config import build_viewer_config
+
+    try:
+        viewer_config = build_viewer_config(
+            config_json=config_json,
+            mode=viewer_mode,
+            camera_preset=camera_preset,
+            isolate_ids=isolate_ids,
+            hide_ids=hide_ids,
+            focus_id=focus_id,
+            isolate_group_ids=isolate_group_ids,
+            hide_group_ids=hide_group_ids,
+            focus_group_id=focus_group_id,
+            ghost_rest=ghost_rest,
+            comments_open=comments_open,
+            spec_open=spec_open,
+            label=handoff_label,
+            note=handoff_note,
+            entity_ids=entity_ids,
+        )
+    except ValueError as exc:
+        _error(str(exc))
+
+    selected_entity_ids = (
+        list((viewer_config.get("handoff") or {}).get("selected_entity_ids") or [])
+        if viewer_config
+        else []
+    )
     retained_review = None
     revision_id = None
     if file.startswith("r_") and not Path(file).exists():
@@ -4045,14 +4364,17 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
         revision_id = file
         if not with_measure and not with_validation:
             try:
+                from agentcad import project_viewer as live
                 from agentcad.working_viewer import prepare, reference
                 item = prepare(store.root, revision_id, ensure_live_url=True)
                 if item is None:
                     _error("This revision has no renderable geometry. Inspect its retained source and diagnostics; no older model was substituted.")
-                project = reference(store.root, revision_id, open_browser=True, pinned=True)
+                if viewer_config is not None:
+                    live.set_viewer_config(store.root, viewer_config)
+                project = reference(store.root, revision_id, open_browser=open_browser, pinned=True)
                 html = store.root / item["html"]
                 canonical_url = project.get("url") or html.as_uri()
-                click.echo(json.dumps({
+                retained_response = {
                     "command": "view",
                     "status": "success",
                     "mode": "checks",
@@ -4063,13 +4385,19 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
                     "project_viewer": project,
                     "viewer_capabilities": viewer_capabilities(project, has_review=True),
                     "context": viewer_handoff_context(
-                        layout, revision_id=revision_id, label=item.get("label")
+                        layout,
+                        revision_id=revision_id,
+                        label=item.get("label"),
+                        selected_ids=selected_entity_ids or None,
                     ),
                     "revision_id": revision_id,
                     "receipt": store.read_checks(revision_id)["receipt_path"],
                     "review": True,
                     "current_advanced": False,
-                }))
+                }
+                if viewer_config is not None:
+                    retained_response["viewer_config"] = viewer_config
+                click.echo(json.dumps(retained_response))
                 return
             except (OSError, ValueError, RuntimeError) as exc:
                 _error(str(exc))
@@ -4148,22 +4476,26 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
             diff_overlay_png=recorded["diff_overlay_png"] if recorded else None,
             diff_volume_png=recorded["diff_volume_png"] if recorded else None,
             viewer_context=viewer_context,
+            viewer_config=viewer_config,
         )
+        single_metadata = {
+            "version": recorded["version"] if recorded else None,
+            "revision_id": revision_id if retained_review else None,
+            "source": source_display,
+        }
+        if viewer_config is not None:
+            single_metadata["viewer_config"] = viewer_config
         project_viewer = live.handoff_view(
             layout.build_root,
             html_path,
             label=label_a,
             kind="view",
             view_id=view_id,
-            metadata={
-                "version": recorded["version"] if recorded else None,
-                "revision_id": revision_id if retained_review else None,
-                "source": source_display,
-            },
-            open_browser=True,
+            metadata=single_metadata,
+            open_browser=open_browser,
         )
         canonical_url = project_viewer.get("url")
-        if not canonical_url:
+        if open_browser and not canonical_url:
             _open_browser(snapshot_url)
         response = {
             "command": "view",
@@ -4185,8 +4517,11 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
                 revision_id=revision_id if retained_review else None,
                 label=label_a,
                 source=source_display,
+                selected_ids=selected_entity_ids or None,
             ),
         }
+        if viewer_config is not None:
+            response["viewer_config"] = viewer_config
         if auto_initialized:
             response["project_initialized"] = True
         if review:
@@ -4324,21 +4659,25 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
             groups=recorded_b["groups"] if recorded_b else None,
             previous_parts=recorded_a["parts"] if recorded_a else None,
             viewer_context=diff_context,
+            viewer_config=viewer_config,
             label_a=label_a,
             label_b=label_b,
         )
 
+    diff_metadata = {"mode": mode, "source_a": source_a, "source_b": source_b}
+    if viewer_config is not None:
+        diff_metadata["viewer_config"] = viewer_config
     project_viewer = live.handoff_view(
         layout.build_root,
         html_path,
         label=f"{label_a} vs {label_b}",
         kind="diff",
         view_id=view_id,
-        metadata={"mode": mode, "source_a": source_a, "source_b": source_b},
-        open_browser=True,
+        metadata=diff_metadata,
+        open_browser=open_browser,
     )
     canonical_url = project_viewer.get("url")
-    if not canonical_url:
+    if open_browser and not canonical_url:
         _open_browser(snapshot_url)
 
     response = {
@@ -4362,9 +4701,12 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
             layout,
             version=recorded_b["version"] if recorded_b else None,
             label=f"{label_a} vs {label_b}",
+            selected_ids=selected_entity_ids or None,
         ),
         "comparison_phases": phase_recorder.entries,
     }
+    if viewer_config is not None:
+        response["viewer_config"] = viewer_config
     if auto_initialized:
         response["project_initialized"] = True
     if review:

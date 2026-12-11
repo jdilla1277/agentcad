@@ -149,6 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(200, {
                         "latest": view_item,
                         "pinned_view": view_item,
+                        "viewer_config": view_item.get("viewer_config"),
                         "latest_build": record.get("latest"),
                         "attempt": record.get("attempt"),
                     })
@@ -178,6 +179,7 @@ class Handler(BaseHTTPRequestHandler):
                 latest_item = record.get("active") or record.get("latest") or record.get("last_view")
                 result = {
                     "latest": latest_item,
+                    "viewer_config": record.get("viewer_config"),
                     "latest_build": record.get("latest"),
                     "attempt": record.get("attempt"),
                 }
