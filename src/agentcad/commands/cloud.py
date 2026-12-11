@@ -237,13 +237,13 @@ def billing_statement(limit, before):
 
 
 @billing.command("top-up")
-@click.option("--amount-usd", required=True, help="Reviewed test purchase, from 10 to 1000 USD.")
+@click.option("--amount-usd", required=True, help="Reviewed prepaid purchase, from 10 to 1000 USD.")
 @click.option("--idempotency-key", required=True, help="Save a unique key before calling; reuse it after a lost response.")
-@click.option("--accept-credit-terms", required=True, help="Version of the test credit terms reviewed by the owner.")
-@click.option("--test-mode", is_flag=True, required=True, help="Required: only test credit is created.")
+@click.option("--accept-credit-terms", required=True, help="Version of the credit terms reviewed by the owner (e.g. credit-terms-2026-12-11).")
+@click.option("--test-mode", is_flag=True, default=False, help="Use Stripe test mode on test-enabled preview hosts.")
 @click.option("--no-browser", is_flag=True, help="Return the checkout link without opening a browser.")
 def billing_top_up(amount_usd, idempotency_key, accept_credit_terms, test_mode, no_browser):
-    """Create and open a Stripe TEST checkout after owner agreement."""
+    """Create and open a Stripe Checkout link after owner agreement."""
     result = cloud_call(
         "billing_top_up", amount_usd=amount_usd, idempotency_key=idempotency_key,
         accepted_credit_terms_version=accept_credit_terms, test_mode=test_mode,
@@ -261,9 +261,9 @@ def billing_top_up(amount_usd, idempotency_key, accept_credit_terms, test_mode, 
 
 @billing.command("top-up-status")
 @click.argument("top_up_id")
-@click.option("--test-mode", is_flag=True, required=True)
+@click.option("--test-mode", is_flag=True, default=False, help="Read a test-mode top-up receipt.")
 def billing_top_up_status(top_up_id, test_mode):
-    """Read a test payment's confirmed credit; the return URL never grants funds."""
+    """Read a top-up's confirmed credit; the return URL never grants funds."""
     _emit("billing_top_up_status", top_up_id=top_up_id, test_mode=test_mode)
 
 

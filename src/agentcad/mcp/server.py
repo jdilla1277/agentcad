@@ -133,14 +133,14 @@ async def cloud_billing_statement(limit: int = 50, before: str | None = None) ->
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True))
-async def cloud_billing_top_up(amount_usd: str, idempotency_key: str, accepted_credit_terms_version: str, test_mode: Literal[True]) -> dict:
-    """Create a TEST Stripe checkout after the owner agrees the amount and terms. Save/reuse the request key. The owner completes payment on Stripe; test funds never become live credit."""
+async def cloud_billing_top_up(amount_usd: str, idempotency_key: str, accepted_credit_terms_version: str, test_mode: bool = False) -> dict:
+    """Create a Stripe Checkout link after the owner agrees the amount and prepaid credit terms (https://agentcad.dev/terms/credits). Save/reuse the request key. Defaults to live mode; pass test_mode=True only for test checkouts."""
     return await _cloud_tool("billing_top_up", amount_usd=amount_usd, idempotency_key=idempotency_key, accepted_credit_terms_version=accepted_credit_terms_version, test_mode=test_mode)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
-async def cloud_billing_top_up_status(top_up_id: str, test_mode: Literal[True]) -> dict:
-    """Read test checkout confirmation and test credit. A return URL is not proof of payment."""
+async def cloud_billing_top_up_status(top_up_id: str, test_mode: bool = False) -> dict:
+    """Read Stripe checkout confirmation and credited USD. A return URL is not proof of payment. Defaults to live mode."""
     return await _cloud_tool("billing_top_up_status", top_up_id=top_up_id, test_mode=test_mode)
 
 

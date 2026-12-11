@@ -135,9 +135,9 @@ class CloudClient:
         return cls(*values)
 
     @staticmethod
-    def _test_topup_result(data, *, require_link=True):
-        if data.get("status") != "success" or data.get("currency") != "USD" or data.get("environment") != "test" or not isinstance(data.get("top_up_id"), str) or not re.fullmatch(r"tup_[0-9a-f]{24}", data["top_up_id"]) or data.get("checkout_state") not in {"creating", "open", "paid", "expired"} or not isinstance(data.get("amount_usd"), str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?", data["amount_usd"]):
-            raise CloudError("invalid_checkout_response", "The service did not return a verified test checkout.")
+    def _topup_result(data, *, expected_environment, require_link=True):
+        if data.get("status") != "success" or data.get("currency") != "USD" or data.get("environment") != expected_environment or not isinstance(data.get("top_up_id"), str) or not re.fullmatch(r"tup_[0-9a-f]{24}", data["top_up_id"]) or data.get("checkout_state") not in {"creating", "open", "paid", "expired"} or not isinstance(data.get("amount_usd"), str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?", data["amount_usd"]):
+            raise CloudError("invalid_checkout_response", "The service did not return a verified checkout.")
         url = data.get("checkout_url")
         if url is not None:
             if not isinstance(url, str):
@@ -149,26 +149,32 @@ class CloudClient:
             raise CloudError("invalid_checkout_response", "The checkout link could not be verified.")
         return data
 
-    def billing_top_up(self, amount_usd, idempotency_key, accepted_credit_terms_version, *, test_mode):
-        if test_mode is not True or not isinstance(amount_usd, str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?", amount_usd) or not Decimal("10") <= Decimal(amount_usd) <= Decimal("1000") or not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{16,128}", idempotency_key) or not isinstance(accepted_credit_terms_version, str) or not 1 <= len(accepted_credit_terms_version) <= 80:
-            raise CloudError("invalid_top_up", "Use explicit test mode, a USD amount from 10 to 1000, a saved 16–128 character request key, and the reviewed credit terms version.")
+    def billing_top_up(self, amount_usd, idempotency_key, accepted_credit_terms_version, *, test_mode=False):
+        if type(test_mode) is not bool or not isinstance(amount_usd, str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?", amount_usd) or not Decimal("10") <= Decimal(amount_usd) <= Decimal("1000") or not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{16,128}", idempotency_key) or not isinstance(accepted_credit_terms_version, str) or not 1 <= len(accepted_credit_terms_version) <= 80:
+            raise CloudError("invalid_top_up", "Use a USD amount from 10 to 1000, a saved 16–128 character request key, and the reviewed credit terms version.")
+        expected_environment = "test" if test_mode else "live"
         try:
-            data = self._test_topup_result(self._request("POST", "/v1/billing/top-ups", json={"amount_usd": amount_usd, "idempotency_key": idempotency_key, "accepted_credit_terms_version": accepted_credit_terms_version, "test_mode": True}))
+            payload = {"amount_usd": amount_usd, "idempotency_key": idempotency_key, "accepted_credit_terms_version": accepted_credit_terms_version}
+            if test_mode:
+                payload["test_mode"] = True
+            data = self._topup_result(self._request("POST", "/v1/billing/top-ups", json=payload), expected_environment=expected_environment)
             if Decimal(data["amount_usd"]) != Decimal(amount_usd):
                 raise CloudError("invalid_checkout_response", "The checkout amount does not match the reviewed amount.")
             return data
         except CloudError as error:
-            error.details.update(idempotency_key=idempotency_key, test_mode=True)
+            error.details.update(idempotency_key=idempotency_key, test_mode=test_mode)
             raise
 
-    def billing_top_up_status(self, top_up_id, *, test_mode):
-        if test_mode is not True or not isinstance(top_up_id, str) or not re.fullmatch(r"tup_[0-9a-f]{24}", top_up_id):
-            raise CloudError("invalid_top_up", "Use explicit test mode and the top_up_id returned by checkout.")
-        data = self._test_topup_result(self._request("GET", "/v1/billing/top-ups/" + top_up_id, params={"test_mode": "true"}), require_link=False)
+    def billing_top_up_status(self, top_up_id, *, test_mode=False):
+        if type(test_mode) is not bool or not isinstance(top_up_id, str) or not re.fullmatch(r"tup_[0-9a-f]{24}", top_up_id):
+            raise CloudError("invalid_top_up", "Use the top_up_id returned by checkout.")
+        expected_environment = "test" if test_mode else "live"
+        params = {"test_mode": "true"} if test_mode else None
+        data = self._topup_result(self._request("GET", "/v1/billing/top-ups/" + top_up_id, params=params), expected_environment=expected_environment, require_link=False)
         if data["top_up_id"] != top_up_id or not isinstance(data.get("credited_usd"), str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.\d{1,2})?", data["credited_usd"]) or type(data.get("dispute_open")) is not bool:
-            raise CloudError("invalid_checkout_response", "The service did not return a verified test receipt.")
+            raise CloudError("invalid_checkout_response", "The service did not return a verified payment receipt.")
         if Decimal(data["credited_usd"])>Decimal(data["amount_usd"]) or (data["checkout_state"]!="paid" and Decimal(data["credited_usd"])!=0):
-            raise CloudError("invalid_checkout_response", "The test receipt has inconsistent payment confirmation.")
+            raise CloudError("invalid_checkout_response", "The payment receipt has inconsistent confirmation.")
         return data
 
     def billing_prices(self):

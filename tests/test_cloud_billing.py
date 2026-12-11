@@ -45,36 +45,63 @@ def test_real_cli_and_mcp_dispatch_reaches_the_balance_transport(monkeypatch):
  assert calls==['/v1/billing','/v1/billing/statement']*2
 
 TOPUP='tup_'+'a'*24
-CHECKOUT={'status':'success','environment':'test','currency':'USD','top_up_id':TOPUP,'amount_usd':'20.00','checkout_url':'https://checkout.stripe.com/c/pay/cs_test_first','checkout_state':'open'}
-def test_test_topup_creation_uses_saved_key_and_never_accepts_a_live_checkout():
+TEST_CHECKOUT={'status':'success','environment':'test','currency':'USD','top_up_id':TOPUP,'amount_usd':'20.00','checkout_url':'https://checkout.stripe.com/c/pay/cs_test_first','checkout_state':'open'}
+LIVE_CHECKOUT={'status':'success','environment':'live','currency':'USD','top_up_id':TOPUP,'amount_usd':'20.00','checkout_url':'https://checkout.stripe.com/c/pay/cs_live_first','checkout_state':'open'}
+
+def test_topup_creation_defaults_to_live_and_isolates_environments():
  calls=[]
  def handler(request):
   calls.append(request)
-  return httpx.Response(200,json=CHECKOUT if request.method=='POST' else {**CHECKOUT,'checkout_state':'paid','credited_usd':'20','dispute_open':False})
+  if request.method=='POST':
+   body=json.loads(request.content)
+   return httpx.Response(200,json=TEST_CHECKOUT if body.get('test_mode') else LIVE_CHECKOUT)
+  is_test=request.url.params.get('test_mode')=='true'
+  base=TEST_CHECKOUT if is_test else LIVE_CHECKOUT
+  return httpx.Response(200,json={**base,'checkout_state':'paid','credited_usd':'20','dispute_open':False})
  with CloudClient('https://api.example.test','key_'+'a'*24,'s'*48,transport=httpx.MockTransport(handler)) as client:
-  result=client.billing_top_up('20.00','request-key-000000','credit-terms-v1',test_mode=True);assert result['environment']=='test'
+  live_result=client.billing_top_up('20.00','request-key-000000','credit-terms-2026-12-11')
+  assert live_result['environment']=='live'
+  assert client.billing_top_up_status(TOPUP)['environment']=='live'
+  test_result=client.billing_top_up('20.00','request-key-000000','credit-terms-v1',test_mode=True)
+  assert test_result['environment']=='test'
   assert client.billing_top_up_status(TOPUP,test_mode=True)['credited_usd']=='20'
-  with pytest.raises(CloudError):client.billing_top_up('20.00','request-key-000000','credit-terms-v1',test_mode=False)
-  with pytest.raises(CloudError):client.billing_top_up('0.10','request-key-000000','credit-terms-v1',test_mode=True)
- assert len(calls)==2;assert json.loads(calls[0].content)['idempotency_key']=='request-key-000000';assert json.loads(calls[0].content)['test_mode'] is True
- for bad in [{**CHECKOUT,'environment':'live'},{**CHECKOUT,'checkout_url':'https://evil.test/pay'},{**CHECKOUT,'amount_usd':'50'}]:
+  with pytest.raises(CloudError):client.billing_top_up('0.10','request-key-000000','credit-terms-2026-12-11')
+ assert len(calls)==4
+ assert 'test_mode' not in json.loads(calls[0].content)
+ assert json.loads(calls[2].content)['test_mode'] is True
+ for bad in [{**LIVE_CHECKOUT,'environment':'test'},{**LIVE_CHECKOUT,'checkout_url':'https://evil.test/pay'},{**LIVE_CHECKOUT,'amount_usd':'50'}]:
   with CloudClient('https://api.example.test','key_'+'a'*24,'s'*48,transport=httpx.MockTransport(lambda _:httpx.Response(200,json=bad))) as client:
-   with pytest.raises(CloudError):client.billing_top_up('20','request-key-000000','credit-terms-v1',test_mode=True)
-def test_test_topup_cli_and_mcp_use_the_real_dispatcher(monkeypatch):
+   with pytest.raises(CloudError):client.billing_top_up('20','request-key-000000','credit-terms-2026-12-11')
+ with CloudClient('https://api.example.test','key_'+'a'*24,'s'*48,transport=httpx.MockTransport(lambda _:httpx.Response(200,json=LIVE_CHECKOUT))) as client:
+  with pytest.raises(CloudError):client.billing_top_up('20','request-key-000000','credit-terms-v1',test_mode=True)
+
+def test_topup_cli_and_mcp_use_the_real_dispatcher(monkeypatch):
  import agentcad.mcp.server as server
  import webbrowser
  opened=[]
  monkeypatch.setattr(webbrowser,'open',lambda url: opened.append(url) or True)
  calls=[]
- def handle(request):calls.append(request);return httpx.Response(200,json=CHECKOUT if request.method=='POST' else {**CHECKOUT,'checkout_state':'paid','credited_usd':'20','dispute_open':False})
+ def handle(request):
+  calls.append(request)
+  if request.method=='POST':
+   body=json.loads(request.content)
+   return httpx.Response(200,json=TEST_CHECKOUT if body.get('test_mode') else LIVE_CHECKOUT)
+  is_test=request.url.params.get('test_mode')=='true'
+  base=TEST_CHECKOUT if is_test else LIVE_CHECKOUT
+  return httpx.Response(200,json={**base,'checkout_state':'paid','credited_usd':'20','dispute_open':False})
  monkeypatch.setattr(CloudClient,'from_env',classmethod(lambda cls:cls('https://api.example.test','key_'+'a'*24,'s'*48,transport=httpx.MockTransport(handle))))
- args=['billing','top-up','--amount-usd','20','--idempotency-key','request-key-000000','--accept-credit-terms','credit-terms-v1','--test-mode']
- result=CliRunner().invoke(cloud,args);assert result.exit_code==0,result.stdout
- assert json.loads(result.stdout)['browser_opened'] is True
- result=CliRunner().invoke(cloud,args+['--no-browser']);assert result.exit_code==0,result.stdout
+ live_args=['billing','top-up','--amount-usd','20','--idempotency-key','request-key-000000','--accept-credit-terms','credit-terms-2026-12-11']
+ result=CliRunner().invoke(cloud,live_args);assert result.exit_code==0,result.stdout
+ payload=json.loads(result.stdout);assert payload['environment']=='live' and payload['browser_opened'] is True
+ result=CliRunner().invoke(cloud,live_args+['--no-browser']);assert result.exit_code==0,result.stdout
  assert json.loads(result.stdout)['browser_opened'] is False
- result=CliRunner().invoke(cloud,['billing','top-up-status',TOPUP,'--test-mode']);assert result.exit_code==0,result.stdout
+ result=CliRunner().invoke(cloud,['billing','top-up-status',TOPUP]);assert result.exit_code==0,result.stdout
+ assert json.loads(result.stdout)['environment']=='live'
+ result=CliRunner().invoke(cloud,['billing','top-up','--amount-usd','20','--idempotency-key','request-key-000000','--accept-credit-terms','credit-terms-v1','--test-mode','--no-browser']);assert result.exit_code==0,result.stdout
+ assert json.loads(result.stdout)['environment']=='test'
+ assert asyncio.run(server.cloud_billing_top_up('20','request-key-000000','credit-terms-2026-12-11'))['environment']=='live'
+ assert asyncio.run(server.cloud_billing_top_up_status(TOPUP))['credited_usd']=='20'
  assert asyncio.run(server.cloud_billing_top_up('20','request-key-000000','credit-terms-v1',test_mode=True))['environment']=='test'
  assert asyncio.run(server.cloud_billing_top_up_status(TOPUP,test_mode=True))['credited_usd']=='20'
- assert len(calls)==5
- assert opened==[CHECKOUT["checkout_url"]]
+ assert len(calls)==8
+ assert opened==[LIVE_CHECKOUT["checkout_url"]]
