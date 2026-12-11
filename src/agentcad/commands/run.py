@@ -11,6 +11,7 @@ import tempfile
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -2710,33 +2711,43 @@ def _run_impl(
         lifecycle.meta["outputs"].update(exports_meta)
         _finish_phase("export_mesh", _t, "export_mesh_ms")
 
+    @contextmanager
+    def render_phase(phase, description):
+        _heartbeat(f"rendering {description}…")
+        start = _start_phase(phase)
+        try:
+            yield
+        except Exception as exc:
+            message = f"Could not render {description}: {type(exc).__name__}: {exc}"
+            warnings.append(message)
+            lifecycle.meta["warnings"] = warnings
+            lifecycle.set_artifact(_PHASE_ARTIFACTS[phase], "failed", message=message)
+        _finish_phase(phase, start)
+
     # Render views if requested
     renders_meta = {}
     if render:
-        _heartbeat("rendering requested views…")
-        _t = _start_phase("render_views")
         from agentcad.render import (
-            parse_view_spec, render_shape as render_shape_view,
-            render_shape_custom, render_views, ALL_VIEWS,
+            parse_view_spec, render_shape as render_shape_view, render_shape_custom,
         )
 
         renders_dir = version_dir / "renders"
         renders_dir.mkdir(parents=True, exist_ok=True)
         topo_shape = result.topo_shape
         view_specs = parse_view_spec(render)
-        for spec_type, spec_value in view_specs:
-            if spec_type == "named":
-                out_path = renders_dir / f"{spec_value}.png"
-                render_shape_view(topo_shape, spec_value, out_path, parts=glb_parts)
-                renders_meta[spec_value] = f"{dir_name}/renders/{spec_value}.png"
-            else:
-                az, el = spec_value
-                name = f"{int(az)}_{int(el)}"
-                out_path = renders_dir / f"{name}.png"
-                render_shape_custom(topo_shape, az, el, out_path, parts=glb_parts)
+        with render_phase("render_views", "requested views"):
+            for spec_type, spec_value in view_specs:
+                if spec_type == "named":
+                    name = spec_value
+                    out_path = renders_dir / f"{name}.png"
+                    render_shape_view(topo_shape, name, out_path, parts=glb_parts)
+                else:
+                    az, el = spec_value
+                    name = f"{int(az)}_{int(el)}"
+                    out_path = renders_dir / f"{name}.png"
+                    render_shape_custom(topo_shape, az, el, out_path, parts=glb_parts)
                 renders_meta[name] = f"{dir_name}/renders/{name}.png"
-        lifecycle.meta["renders"] = renders_meta
-        _finish_phase("render_views", _t, "render_views_ms")
+                lifecycle.meta["renders"] = renders_meta
 
     # show_regions() maps: annotation output, never part of the STEP.
     regions_meta = {}
@@ -2774,43 +2785,41 @@ def _run_impl(
     if preview:
         from agentcad.render import render_composite_4view
 
-        _heartbeat("rendering preview (4-view composite)…")
-        _t = _start_phase("preview")
-        preview_path = version_dir / "preview.png"
-        render_composite_4view(
-            topo_shape_for_metrics,
-            preview_path,
-            per_view_size=512,
-            parts=glb_parts,
-        )
-        preview_meta = f"{dir_name}/preview.png"
-        lifecycle.meta["preview"] = preview_meta
-        _finish_phase("preview", _t, "preview_ms")
+        with render_phase("preview", "preview (4-view composite)"):
+            preview_path = version_dir / "preview.png"
+            render_composite_4view(
+                topo_shape_for_metrics,
+                preview_path,
+                per_view_size=512,
+                parts=glb_parts,
+            )
+            preview_meta = f"{dir_name}/preview.png"
+            lifecycle.meta["preview"] = preview_meta
 
         # Per-part previews use the resolved part id, which is unique and
         # path-safe even when display names are duplicated.
         if parts_output:
-            from agentcad.render import render_shape as _render_part_iso
+            from agentcad.render import _render_part_previews
 
             parts_dir = version_dir / "parts"
             parts_dir.mkdir(exist_ok=True)
-            _n_parts = len(parts_output)
-            _heartbeat(
-                f"rendering per-part previews ({_n_parts} part"
-                f"{'s' if _n_parts != 1 else ''})…"
-            )
-            _t = _start_phase("parts_preview")
-            for entry, raw in zip(parts_output, raw_parts):
-                fname = f"{entry['id']}.png"
-                _render_part_iso(
-                    raw["topo_shape"],
-                    "iso",
-                    parts_dir / fname,
-                    parts=[{**entry, "topo_shape": raw["topo_shape"]}],
-                )
-                entry["preview"] = f"{dir_name}/parts/{fname}"
             lifecycle.meta["parts"] = parts_output
-            _finish_phase("parts_preview", _t, "parts_preview_ms")
+            with render_phase("parts_preview", "per-part previews"):
+                jobs = [
+                    (
+                        raw["topo_shape"],
+                        parts_dir / f"{entry['id']}.png",
+                        {
+                            "topo_shape": raw["topo_shape"],
+                            "color": entry.get("color"),
+                            "material": entry.get("material"),
+                        },
+                    )
+                    for entry, raw in zip(parts_output, raw_parts)
+                ]
+                _render_part_previews(jobs)
+                for entry, (_, path, _) in zip(parts_output, jobs):
+                    entry["preview"] = f"{dir_name}/parts/{path.name}"
 
     # Tier 1: GLB + diff + viewer.html normally run regardless of --preview.
     # The explicit --no-preview --no-diff --no-view combination is the

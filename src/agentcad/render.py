@@ -1,6 +1,11 @@
+import ctypes
+import inspect
 import math
+import os
 import sys
+import threading
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 
 from OCP.AIS import AIS_InteractiveContext, AIS_Shape
@@ -46,6 +51,10 @@ class RenderUnavailableError(RuntimeError):
     """Raised when the platform graphics backend cannot initialize."""
 
 
+class RenderCaptureError(RuntimeError):
+    """Raised when the graphics backend cannot produce the requested PNG."""
+
+
 def _linux_render_unavailable_error(exc):
     return RenderUnavailableError(
         "Linux PNG rendering requires an accessible X11/GLX display. "
@@ -53,6 +62,117 @@ def _linux_render_unavailable_error(exc):
         "`xvfb-run -a agentcad ...` in a headless session. "
         f"Graphics initialization failed: {type(exc).__name__}: {exc}"
     )
+
+
+class _XErrorEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("resourceid", ctypes.c_ulong),
+        ("serial", ctypes.c_ulong),
+        ("error_code", ctypes.c_ubyte),
+        ("request_code", ctypes.c_ubyte),
+        ("minor_code", ctypes.c_ubyte),
+    ]
+
+
+_X_ERROR_HANDLER = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(_XErrorEvent)
+)
+_X_ERROR_HANDLER_LOCK = threading.Lock()
+_ISOLATE_NATIVE_RENDER = sys.platform.startswith("linux")
+
+
+def _x11_error_setter():
+    set_handler = ctypes.CDLL("libX11.so.6").XSetErrorHandler
+    set_handler.argtypes = [ctypes.c_void_p]
+    set_handler.restype = ctypes.c_void_p
+    return set_handler
+
+
+def _guard_linux_graphics_setup(setup):
+    @wraps(setup)
+    def guarded(*args, **kwargs):
+        if not sys.platform.startswith("linux"):
+            return setup(*args, **kwargs)
+
+        try:
+            set_handler = _x11_error_setter()
+        except (OSError, AttributeError) as exc:
+            raise _linux_render_unavailable_error(exc) from exc
+        render_thread = threading.get_ident()
+        x11_errors = []
+        previous = None
+
+        @_X_ERROR_HANDLER
+        def capture_error(display, event):
+            if threading.get_ident() != render_thread:
+                # Xlib's handler is process-wide. Preserve the host's
+                # handling for X11 calls on other threads.
+                return _X_ERROR_HANDLER(previous)(display, event) if previous else 0
+            if not x11_errors:
+                error = event.contents
+                message = (
+                    f"X11 error {error.error_code} on request "
+                    f"{error.request_code}.{error.minor_code} "
+                    f"(resource {error.resourceid:#x})"
+                )
+                x11_errors.append(message)
+                # The worker may fault in OCCT before setup can raise in Python.
+                print(message, file=sys.stderr, flush=True)
+            return 0
+
+        with _X_ERROR_HANDLER_LOCK:
+            previous = set_handler(ctypes.cast(capture_error, ctypes.c_void_p))
+            try:
+                result = setup(*args, **kwargs)
+            except Exception as exc:
+                if not x11_errors:
+                    raise
+                detail = f"{x11_errors[0]}; {exc.__cause__ or exc}"
+                raise _linux_render_unavailable_error(RuntimeError(detail)) from exc
+            finally:
+                set_handler(previous)
+        if x11_errors:
+            raise _linux_render_unavailable_error(RuntimeError(x11_errors[0]))
+        return result
+
+    return guarded
+
+
+def _create_graphics_driver(display_connection, sync_for_setup):
+    if not sync_for_setup:
+        return OpenGl_GraphicDriver(display_connection)
+    # OCCT calls XSynchronize on its own display in this constructor.
+    # Keep setup requests synchronous even if a later setup step raises.
+    os.environ["CSF_GraphicSync"] = "1"
+    try:
+        return OpenGl_GraphicDriver(display_connection)
+    finally:
+        del os.environ["CSF_GraphicSync"]
+
+
+def _x11_display_pointer(driver):
+    context = driver.GetSharedContext()
+    capsule = context.GetDisplay() if context is not None else None
+    if capsule is None:
+        return None
+    get_pointer = ctypes.pythonapi.PyCapsule_GetPointer
+    get_pointer.argtypes = [ctypes.py_object, ctypes.c_char_p]
+    get_pointer.restype = ctypes.c_void_p
+    return get_pointer(capsule, None)
+
+
+def _finish_synchronous_setup(driver):
+    display = _x11_display_pointer(driver)
+    if display is not None:
+        x11 = ctypes.CDLL("libX11.so.6")
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XSync.restype = ctypes.c_int
+        x11.XSynchronize.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XSynchronize.restype = ctypes.c_void_p
+        x11.XSync(display, 0)
+        x11.XSynchronize(display, 0)
 
 
 def _create_render_window(display_connection, width, height):
@@ -82,6 +202,7 @@ def _create_render_window(display_connection, width, height):
     return window
 
 
+@_guard_linux_graphics_setup
 def _setup_render(
     shape,
     width=800,
@@ -95,9 +216,12 @@ def _setup_render(
     depth_prepass=False,
 ):
     """Set up offscreen rendering pipeline, returning (view, context)."""
+    sync_for_setup = sys.platform.startswith("linux") and not (
+        "CSF_GraphicSync" in os.environ or "CALL_SYNCHRO_X" in os.environ
+    )
     try:
         display_connection = Aspect_DisplayConnection()
-        driver = OpenGl_GraphicDriver(display_connection)
+        driver = _create_graphics_driver(display_connection, sync_for_setup)
     except Exception as exc:
         if sys.platform.startswith("linux"):
             raise _linux_render_unavailable_error(exc) from exc
@@ -214,6 +338,8 @@ def _setup_render(
                 overlay.SetZLayer(Graphic3d_ZLayerId_Topmost)
                 context.Display(overlay, 1 if len(points) == 1 else 0, -1, False)
         context.UpdateCurrentViewer()
+    if sync_for_setup:
+        _finish_synchronous_setup(driver)
     return view, context
 
 
@@ -226,8 +352,10 @@ def _capture(view, output_path, width=800, height=600, msaa=0):
     # resolution and downsample so antialiasing is effective on those drivers.
     capture_scale = 2 if msaa else 1
     pixmap = Image_AlienPixMap()
-    view.ToPixMap(pixmap, width * capture_scale, height * capture_scale)
-    pixmap.Save(TCollection_AsciiString(str(output_path)))
+    if not view.ToPixMap(pixmap, width * capture_scale, height * capture_scale):
+        raise RenderCaptureError(f"Could not read pixels for {output_path.name}.")
+    if not pixmap.Save(TCollection_AsciiString(str(output_path))):
+        raise RenderCaptureError(f"Could not save PNG to {output_path}.")
     if capture_scale > 1:
         from PIL import Image
 
@@ -247,6 +375,25 @@ def _apply_camera(view, zoom, focus, fit):
     view.Redraw()
 
 
+def _isolate_linux_render(render):
+    signature = inspect.signature(render)
+
+    @wraps(render)
+    def isolated(*args, **kwargs):
+        if not _ISOLATE_NATIVE_RENDER:
+            return render(*args, **kwargs)
+        from agentcad.render_worker import render_in_worker
+
+        arguments = dict(signature.bind(*args, **kwargs).arguments)
+        for name in ("view_specs", "output_paths"):
+            if name in arguments:
+                arguments[name] = list(arguments[name])
+        return render_in_worker(render.__name__, arguments)
+
+    return isolated
+
+
+@_isolate_linux_render
 def render_shape(shape, view_name, output_path, width=800, height=600,
                  zoom=1.0, focus=None, fit=True, parts=None, msaa=0, validation_markers=None):
     """Render a TopoDS_Shape to a PNG file from the given view."""
@@ -260,6 +407,7 @@ def render_shape(shape, view_name, output_path, width=800, height=600,
     _capture(view, output_path, width, height, msaa=msaa)
 
 
+@_isolate_linux_render
 def render_shape_batch(
     shape,
     view_specs,
@@ -310,6 +458,13 @@ def render_shape_batch(
         view.FitAll()
         view.Redraw()
         _capture(view, out_path, width, height, msaa=msaa)
+
+
+@_isolate_linux_render
+def _render_part_previews(jobs):
+    """Render a build's per-part PNGs with one worker startup."""
+    for shape, path, part in jobs:
+        render_shape.__wrapped__(shape, "iso", path, parts=[part])
 
 
 # The default composite balances plan and underside coverage with two
@@ -418,6 +573,7 @@ def _image_label_font(size):
             return ImageFont.load_default()
 
 
+@_isolate_linux_render
 def render_geometry_sheet(shape, output_path, *, annotations, dimensions, title, target=None):
     """1024-square inspection sheet: assembly-frame iso/top/front/right.
 
@@ -1011,6 +1167,7 @@ def render_diff_side_by_side(
     return source_views
 
 
+@_isolate_linux_render
 def render_shape_custom(shape, azimuth, elevation, output_path,
                         width=800, height=600, zoom=1.0, focus=None, fit=True,
                         parts=None, msaa=0, validation_markers=None):

@@ -59,11 +59,12 @@ def test_import_prepares_bounded_overall_sheet_with_portable_build_paths(runner,
     _assert_sheet(viewed["image"])
 
 
-def test_unsampled_edge_image_cli_mcp_and_selector_agree(runner, isolated_dir):
+def test_unsampled_edge_image_cli_mcp_and_selector_agree(runner, isolated_dir, monkeypatch):
     from agentcad.mcp.server import inspect as mcp_inspect, mcp
     from mcp.types import CallToolResult
     import asyncio
 
+    monkeypatch.setattr("agentcad.render._ISOLATE_NATIVE_RENDER", True)
     step, saved = _baseline(isolated_dir)
     context = load_geometry(step)
     right = next(e for e in saved["entities"].values() if e.get("name") == "right instance")

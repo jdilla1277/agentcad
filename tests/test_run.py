@@ -440,13 +440,21 @@ def test_run_preview_failure_preserves_registered_core(
         observed["manifest"] = manifest
         raise RuntimeError("injected preview failure")
 
+    def fail_view(_shape, _view, path, **_kwargs):
+        from types import SimpleNamespace
+        from agentcad.render import _capture
+
+        _capture(SimpleNamespace(ToPixMap=lambda *_args: False), path)
+
     monkeypatch.setattr(
         "agentcad.render.render_composite_4view",
         fail_preview,
     )
+    monkeypatch.setattr("agentcad.render.render_shape", fail_view)
 
     result = runner.invoke(cli, [
         "run", "script.py", "--output", "post_fail", "--no-view", "--no-daemon",
+        "--render", "iso",
     ])
 
     assert result.exit_code == 0
@@ -455,13 +463,71 @@ def test_run_preview_failure_preserves_registered_core(
     assert parsed["core"]["status"] == "success"
     assert parsed["artifacts"]["preview"]["status"] == "failed"
     assert "injected preview failure" in parsed["artifacts"]["preview"]["message"]
+    assert parsed["artifacts"]["renders"]["status"] == "failed"
+    assert "Could not read pixels for iso.png" in parsed["artifacts"]["renders"]["message"]
+    assert "renders" not in parsed
+    assert "preview" not in parsed
     assert observed["meta"]["artifacts"]["preview"]["status"] == "pending"
     assert observed["manifest"]["current"] == "post_fail"
     assert observed["manifest"]["versions"][0]["status"] == "success"
     version_dir = isolated_dir / "v1_post_fail"
     assert (version_dir / "output.step").exists()
     assert (version_dir / "meta.json").exists()
+    assert (version_dir / "output.glb").exists()
+    assert (version_dir / "viewer.html").exists()
+    assert parsed["viewer"] == "v1_post_fail/viewer.html"
+    saved = json.loads((version_dir / "meta.json").read_text())
+    assert saved["artifacts"]["viewer"]["status"] == "success"
+    context = runner.invoke(cli, ["context"])
+    assert context.exit_code == 0, context.output
+    assert json.loads(context.stdout)["versions"][0]["label"] == "post_fail"
     assert not (isolated_dir / "v1_post_fail_failed").exists()
+
+
+def test_run_survives_fatal_window_initialization(runner, isolated_dir, monkeypatch):
+    import subprocess
+    import sys
+
+    from agentcad import render, render_worker
+
+    if sys.platform == "win32":
+        pytest.skip("the Linux renderer regression uses a POSIX signal")
+    _init_project(runner)
+    _write_script(isolated_dir)
+    monkeypatch.setattr(render, "_ISOLATE_NATIVE_RENDER", True)
+    program = """
+import os, resource, signal, sys
+from agentcad import render, render_worker
+
+def fail_window(*args, **kwargs):
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.kill(os.getpid(), signal.SIGSEGV)
+
+render._create_render_window = fail_window
+render_worker.main(sys.argv[1])
+"""
+
+    def crash_native_worker(argv, **kwargs):
+        return subprocess.run([argv[0], "-c", program, argv[-1]], **kwargs)
+
+    monkeypatch.setattr(render_worker, "_run_render_process", crash_native_worker)
+    result = runner.invoke(cli, [
+        "run", "script.py", "--label", "survived", "--no-view", "--no-daemon",
+    ])
+
+    assert result.exit_code == 0, result.output
+    output = json.loads(result.stdout)
+    assert "signal 11" in output["artifacts"]["preview"]["message"]
+    assert output["artifacts"]["preview"]["status"] == "failed"
+    assert "preview" not in output
+    directory = isolated_dir / "v1_survived"
+    assert not (directory / "preview.png").exists()
+    assert (directory / "output.step").stat().st_size
+    assert (directory / "output.glb").stat().st_size
+    assert (directory / "viewer.html").stat().st_size
+    context = runner.invoke(cli, ["context"])
+    assert context.exit_code == 0, context.output
+    assert json.loads(context.stdout)["versions"][0]["label"] == "survived"
 
 
 def test_run_preview_timeout_preserves_registered_core(
