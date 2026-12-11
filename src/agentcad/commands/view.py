@@ -48,35 +48,69 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   canvas { display: block; }
   #canvas { position: fixed; top: 0; left: 0; }
   body.spec-open #canvas { right: 396px; }
+  #viewer-topbar {
+    position: fixed; top: 0; left: 0; width: var(--viewer-width, 100vw);
+    box-sizing: border-box; padding: 10px 12px 0;
+    display: flex; flex-wrap: wrap; align-items: flex-start;
+    justify-content: space-between; gap: 8px 12px;
+    z-index: 30; pointer-events: none;
+  }
+  body.split-open #viewer-topbar { justify-content: flex-end; }
+  #viewer-topbar > * { pointer-events: auto; }
   #modes {
-    position: absolute; top: 10px; right: 10px;
+    position: static;
+    flex: 0 1 auto; max-width: 100%;
     background: rgba(255,255,255,0.92);
     border-radius: 6px; overflow: hidden;
     box-shadow: 0 2px 8px rgba(0,0,0,0.12);
-    display: flex; user-select: none;
+    display: flex; flex-wrap: wrap; user-select: none;
   }
   #modes button {
     background: transparent; border: none; padding: 8px 12px;
     font-family: monospace; font-size: 12px; color: #333;
     cursor: pointer; border-right: 1px solid rgba(0,0,0,0.08);
+    white-space: nowrap;
   }
   #modes button:last-child { border-right: none; }
   #modes button:hover { background: rgba(0,0,0,0.05); }
   #modes button.active { background: #333; color: #fff; }
   #modes button.spec.active { background: #1b75bb; color: #fff; }
   #modes button.disabled { opacity: 0.25; cursor: not-allowed; }
-  body.spec-open #modes { right: 412px; }
   .label {
-    position: absolute; top: 10px; color: #333;
-    padding: 4px 10px; background: rgba(255,255,255,0.85);
+    color: #333;
+    padding: 4px 10px; background: rgba(255,255,255,0.88);
     border-radius: 4px; font-size: 12px; user-select: none;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    box-sizing: border-box;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  #label-left { left: 16px; }
-  #label-right { left: calc(var(--viewer-width, 100vw) / 2 + 16px); }
-  body.split-open .label {
-    top: 54px;
-    max-width: calc(var(--viewer-width, 100vw) / 2 - 32px);
+  #label-left {
+    flex: 1 1 180px; min-width: 0; max-width: 100%;
+    align-items: center; gap: 6px;
+  }
+  #label-left .label-text {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #label-left .label-copy-btn {
+    flex: 0 0 auto; border: 1px solid rgba(0,0,0,0.15); border-radius: 4px;
+    background: #fff; color: #334155; font: 10px monospace; padding: 2px 6px;
+    cursor: pointer; white-space: nowrap;
+  }
+  #label-left .label-copy-btn:hover { background: #eef2f6; }
+  #label-right {
+    position: fixed;
+    left: calc(var(--viewer-width, 100vw) / 2 + 12px);
+    top: calc(var(--topbar-height, 44px) + 10px);
+    max-width: calc(var(--viewer-width, 100vw) / 2 - 24px);
+    z-index: 22;
+  }
+  body.split-open #label-left {
+    position: fixed;
+    left: 16px;
+    top: calc(var(--topbar-height, 44px) + 10px);
+    max-width: calc(var(--viewer-width, 100vw) / 2 - 24px);
+    flex: none;
+    z-index: 22;
   }
   #divider {
     position: fixed; top: 0; bottom: 0; left: calc(var(--viewer-width, 100vw) / 2);
@@ -84,11 +118,12 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     pointer-events: none; display: none;
   }
   #overlay-controls {
-    position: absolute; top: 60px; left: 12px;
+    position: absolute; top: calc(var(--topbar-height, 48px) + 12px); left: 12px;
+    max-width: calc(var(--viewer-width, 100vw) - 24px); box-sizing: border-box;
     background: rgba(255,255,255,0.92); padding: 10px 14px;
     border-radius: 6px; font-size: 12px; color: #333;
     box-shadow: 0 2px 8px rgba(0,0,0,0.1); user-select: none;
-    display: none;
+    display: none; z-index: 20;
   }
   #overlay-controls .row { margin: 4px 0; display: flex; align-items: center; gap: 8px; }
   #overlay-controls .swatch { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
@@ -96,7 +131,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #agent-view {
     position: fixed; top: 0; left: 0; right: 0; bottom: 0;
     background: #f5f5f5; overflow: auto;
-    padding: 60px 24px 24px; display: none;
+    padding: calc(var(--topbar-height, 48px) + 16px) 24px 24px; display: none;
     box-sizing: border-box;
   }
   #agent-view .panel { margin: 0 auto 24px; max-width: 1200px; background: #fff; border-radius: 8px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
@@ -117,7 +152,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #parts-view {
     position: fixed; top: 0; left: 0; right: 0; bottom: 0;
     background: #f5f5f5; overflow: auto;
-    padding: 60px 24px 24px; display: none;
+    padding: calc(var(--topbar-height, 48px) + 16px) 24px 24px; display: none;
     box-sizing: border-box;
   }
   #parts-view .panel { margin: 0 auto; max-width: 720px; background: #fff; border-radius: 8px; padding: 20px 24px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
@@ -149,8 +184,9 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #parts-view .change-kind { color: #667085; text-transform: uppercase; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
   #parts-view .change-items { color: #222; }
   #part-controls {
-    position: absolute; top: 60px; left: 12px; z-index: 20;
-    width: 340px; max-height: calc(100vh - 126px); overflow: auto;
+    position: absolute; top: calc(var(--topbar-height, 48px) + 12px); left: 12px; z-index: 20;
+    width: 340px; max-width: calc(var(--viewer-width, 100vw) - 24px); box-sizing: border-box;
+    max-height: calc(100vh - var(--topbar-height, 48px) - 80px); overflow: auto;
     background: rgba(255,255,255,0.94); border: 1px solid rgba(0,0,0,0.10);
     border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,0.12);
     color: #1f2933; display: none; user-select: none;
@@ -196,14 +232,26 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #part-controls .row-actions { display: flex; gap: 4px; }
   #part-controls .foot { padding: 0 12px 10px; color: #667085; font-size: 10px; line-height: 1.35; }
   #spec-panel {
-    position: fixed; top: 0; right: 0; bottom: 0; width: 396px;
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(396px, 46vw);
     background: #fff; border-left: 1px solid #d9dee7;
     display: none; grid-template-rows: auto minmax(0, 1fr);
     box-sizing: border-box; z-index: 25; color: #1d2430;
   }
+  @media (max-width: 960px) {
+    #spec-panel { width: min(360px, 38vw); }
+    #comments-panel { width: min(320px, 36vw); }
+  }
   body.spec-open #spec-panel { display: grid; }
   #spec-panel .head { padding: 14px 16px; border-bottom: 1px solid #d9dee7; background: #fbfcfd; }
   #spec-panel .verdict { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  #close-spec-btn {
+    margin-left: auto; flex: 0 0 auto;
+    border: 1px solid #cfd5de; border-radius: 6px;
+    background: #fff; color: #27313f;
+    padding: 5px 10px; font: 11px monospace; cursor: pointer;
+    white-space: nowrap;
+  }
+  #close-spec-btn:hover { background: #eef2f6; }
   #spec-panel .pill {
     display: inline-grid; place-items: center; padding: 4px 12px;
     border-radius: 999px; font-size: 12px; font-weight: 800;
@@ -273,16 +321,15 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #canvas.pan-mode { cursor: grab; }
   #canvas.pan-mode:active { cursor: grabbing; }
   #pause-btn {
-    position: absolute; bottom: 16px; right: 16px;
+    position: absolute; bottom: 16px; right: calc(100vw - var(--viewer-width, 100vw) + 16px);
     width: 32px; height: 32px; border: none; border-radius: 50%;
     background: rgba(0,0,0,0.4); color: #fff;
     font-size: 14px; line-height: 32px; text-align: center;
     cursor: pointer; user-select: none;
   }
   #pause-btn:hover { background: rgba(0,0,0,0.6); }
-  body.spec-open #pause-btn { right: 412px; }
   #export-gif-btn {
-    position: absolute; bottom: 16px; right: 56px;
+    position: absolute; bottom: 16px; right: calc(100vw - var(--viewer-width, 100vw) + 56px);
     height: 32px; padding: 0 12px; border: none; border-radius: 16px;
     background: rgba(0,0,0,0.4); color: #fff;
     font-family: monospace; font-size: 12px;
@@ -290,9 +337,8 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   }
   #export-gif-btn:hover { background: rgba(0,0,0,0.6); }
   #export-gif-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-  body.spec-open #export-gif-btn { right: 452px; }
   #export-progress {
-    position: absolute; bottom: 56px; right: 16px;
+    position: absolute; bottom: 56px; right: calc(100vw - var(--viewer-width, 100vw) + 16px);
     background: rgba(0,0,0,0.7); color: #fff;
     font-family: monospace; font-size: 11px;
     padding: 6px 10px; border-radius: 4px; user-select: none;
@@ -343,17 +389,39 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     outline-offset: -4px;
   }
   #comment-placement-hud {
-    position: fixed; top: 14px; left: 50%; z-index: 44;
-    display: none; transform: translateX(-50%); align-items: center; gap: 10px;
-    max-width: calc(100vw - 420px); padding: 10px 14px; border-radius: 8px;
+    position: fixed; top: var(--hud-top, calc(var(--topbar-height, 48px) + 10px));
+    left: calc(var(--viewer-width, 100vw) / 2); z-index: 44;
+    display: none; transform: translateX(-50%); align-items: center; flex-wrap: wrap;
+    justify-content: center; gap: 8px 10px;
+    max-width: calc(var(--viewer-width, 100vw) - 24px); padding: 9px 14px; border-radius: 8px;
     background: #172b3d; color: #fff; box-shadow: 0 5px 18px rgba(0,0,0,.28);
-    font: 12px monospace; pointer-events: none;
+    font: 12px monospace; pointer-events: auto; box-sizing: border-box;
   }
   body.placing-comment #comment-placement-hud { display: flex; }
   #comment-placement-hud strong { color: #78c8ff; text-transform: uppercase; }
   #comment-placement-hud kbd {
     padding: 2px 5px; border: 1px solid rgba(255,255,255,.4); border-radius: 4px;
     background: rgba(255,255,255,.1); color: #fff; font: 10px monospace;
+  }
+  #overlay-pin-target {
+    display: none; align-items: center; gap: 5px;
+    padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,0.08);
+  }
+  #overlay-pin-target .target-label { color: #cbd5e1; font-size: 11px; }
+  #overlay-pin-target button {
+    border: 1px solid rgba(255,255,255,0.28); border-radius: 4px;
+    background: rgba(255,255,255,0.08); color: #fff;
+    padding: 3px 8px; font: 11px monospace; cursor: pointer;
+  }
+  #overlay-pin-target button.active { background: #1b75bb; border-color: #78c8ff; font-weight: 700; }
+  #overlay-pin-target button:disabled { opacity: 0.35; cursor: not-allowed; }
+  #comment-target-preview[data-target-role="a"] {
+    background: rgba(76,175,80,.3);
+    box-shadow: 0 0 0 3px #4caf50, 0 3px 12px rgba(0,0,0,.35);
+  }
+  #comment-target-preview[data-target-role="b"] {
+    background: rgba(229,57,53,.28);
+    box-shadow: 0 0 0 3px #e53935, 0 3px 12px rgba(0,0,0,.35);
   }
   #comment-target-preview {
     position: fixed; z-index: 43; display: none; width: 28px; height: 28px;
@@ -387,7 +455,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   .comment-pin.draft { background: #b54708; border-style: dashed; }
   body.placing-comment .comment-pin { pointer-events: none; opacity: .35; }
   #comments-panel {
-    position: fixed; top: 0; right: 0; bottom: 0; z-index: 45; width: 360px;
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 45; width: min(360px, 44vw);
     display: none; grid-template-rows: auto auto minmax(0,1fr) auto;
     box-sizing: border-box; background: #fff; border-left: 1px solid #d9dee7;
     box-shadow: -4px 0 18px rgba(0,0,0,.10); color: #1d2430;
@@ -471,7 +539,21 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
 <body>
 <canvas id="canvas"></canvas>
 <div id="divider"></div>
-<div class="label" id="label-left" style="display:none;"></div>
+<header id="viewer-topbar">
+  <div class="label" id="label-left" style="display:none;">
+    <span class="label-text" id="label-left-text"></span>
+    <button type="button" class="label-copy-btn" id="label-left-copy" title="Copy full label" aria-label="Copy full label" style="display:none;">Copy</button>
+  </div>
+  <div id="modes" role="toolbar" aria-label="Viewer modes">
+    <button data-mode="single-a" id="btn-single-a">Previous</button>
+    <button data-mode="single-b" id="btn-single-b">Current</button>
+    <button data-mode="side-by-side" id="btn-side">Side-by-side</button>
+    <button data-mode="overlay" id="btn-overlay">Overlay</button>
+    <button data-mode="agent-view" id="btn-agent">Agent view</button>
+    <button data-mode="parts" id="btn-parts">Parts</button>
+    <button data-mode="spec" id="btn-spec" class="spec" aria-controls="spec-panel" aria-expanded="false" aria-pressed="false">Spec check</button>
+  </div>
+</header>
 <div class="label" id="label-right" style="display:none;"></div>
 <div id="overlay-controls">
   <div class="row">
@@ -551,6 +633,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     <div class="verdict">
       <span class="pill info" id="review-pill">review</span>
       <h1><span id="review-heading">Spec check</span><small id="review-subtitle">measurement review</small></h1>
+      <button id="close-spec-btn" type="button" title="Close Spec check (Esc)" aria-label="Close Spec check">Close ×</button>
     </div>
     <div class="stats">
       <div class="stat"><span>Features</span><strong id="review-features">—</strong></div>
@@ -573,15 +656,6 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     </section>
   </div>
 </aside>
-<div id="modes">
-  <button data-mode="single-a" id="btn-single-a">A</button>
-  <button data-mode="single-b" id="btn-single-b">B</button>
-  <button data-mode="side-by-side" id="btn-side">Side-by-side</button>
-  <button data-mode="overlay" id="btn-overlay">Overlay</button>
-  <button data-mode="agent-view" id="btn-agent">Agent view</button>
-  <button data-mode="parts" id="btn-parts">Parts</button>
-  <button data-mode="spec" id="btn-spec" class="spec">Spec check</button>
-</div>
 <div id="viewer-tools" role="toolbar" aria-label="Viewer controls">
   <button id="pan-btn" aria-pressed="false" title="Toggle drag to pan (or hold Shift while dragging)">Pan</button>
   <button id="fit-view-btn" title="Center and fit the visible model">Fit view</button>
@@ -606,7 +680,16 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
 <button id="pause-btn" title="Pause / play rotation">&#9646;&#9646;</button>
 <button id="export-gif-btn" title="Export current view as animated GIF">Export GIF</button>
 <div id="export-progress" style="display:none;">Encoding GIF… <span id="export-progress-pct">0%</span></div>
-<div id="comment-placement-hud"><strong>Place comment</strong><span>Click the surface you mean</span><kbd>Esc</kbd><span>cancel</span></div>
+<div id="comment-placement-hud">
+  <strong>Place comment</strong>
+  <span id="comment-placement-hint">Click the surface you mean</span>
+  <div id="overlay-pin-target" role="group" aria-label="Overlay pin target">
+    <span class="target-label">Pin target:</span>
+    <button type="button" data-overlay-target="a" id="overlay-target-a">Previous</button>
+    <button type="button" data-overlay-target="b" id="overlay-target-b">Current</button>
+  </div>
+  <kbd>Esc</kbd><span>cancel</span>
+</div>
 <div id="comment-target-preview"></div>
 <div id="comment-pins"></div>
 <aside id="comments-panel">
@@ -696,6 +779,8 @@ const commentPartObjectsByModel = new WeakMap();
 const partRows = new Map();
 const groupRows = new Map();
 let currentMode = null;
+let lastNonSpecMode = null;
+let overlayPinTarget = 'b';
 let viewerReady = false;
 let partState = {
   selected: (PART_REVIEW && (PART_REVIEW.selected || PART_REVIEW.focus)) || null,
@@ -842,7 +927,7 @@ function setupModeButtons() {
     b.title = reason;
   };
   if (!hasB) {
-    disable('btn-single-b', 'Open a second model to compare B.');
+    disable('btn-single-b', 'Open a second model to compare Previous and Current.');
     disable('btn-side', 'Open two models to use side-by-side comparison.');
     disable('btn-overlay', 'Open two models to use overlay comparison.');
   }
@@ -881,7 +966,61 @@ function setupModeButtons() {
   document.getElementById('ov-label-b').textContent = LABEL_B;
 
   document.querySelectorAll('#modes button').forEach(b => {
-    b.addEventListener('click', () => { if (!b.disabled) setMode(b.dataset.mode); });
+    b.addEventListener('click', () => {
+      if (b.disabled) return;
+      if (b.dataset.mode === 'spec' && currentMode === 'spec') {
+        closeSpecPanel();
+        return;
+      }
+      setMode(b.dataset.mode);
+    });
+  });
+  document.getElementById('close-spec-btn')?.addEventListener('click', closeSpecPanel);
+  document.getElementById('label-left-copy')?.addEventListener('click', async event => {
+    event.stopPropagation();
+    const labelL = document.getElementById('label-left');
+    const text = labelL?.dataset.copyValue || labelL?.dataset.fullLabel || '';
+    if (!text) return;
+    const btn = event.currentTarget;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+      }
+      btn.textContent = 'Copied';
+      window.setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+    } catch (_) {
+      btn.textContent = 'Copy';
+    }
+  });
+  document.querySelectorAll('[data-overlay-target]').forEach(btn => {
+    btn.addEventListener('click', event => {
+      event.stopPropagation();
+      const role = btn.dataset.overlayTarget;
+      if (!overlayRoleVisible(role)) return;
+      overlayPinTarget = role;
+      commentHoverPoint = null;
+      syncOverlayPinTargetUI();
+      updateCommentTargetPreview();
+    });
+  });
+  window.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (commentPlacement || pendingCommentAnchor) {
+      cancelCommentPlacement();
+      return;
+    }
+    if (currentMode === 'spec' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+      closeSpecPanel();
+    }
   });
 }
 setupModeButtons();
@@ -1465,9 +1604,81 @@ function modelForRole(role) {
   return role === 'b' ? reviewModelB : reviewModelA;
 }
 
+function overlayRoleVisible(role) {
+  if (!hasB) return false;
+  const model = role === 'b' ? overlayModelB : overlayModelA;
+  const checkbox = document.getElementById(role === 'b' ? 'visible-b' : 'visible-a');
+  const slider = document.getElementById(role === 'b' ? 'opacity-b' : 'opacity-a');
+  const opacity = slider ? Number(slider.value) : 70;
+  return Boolean(model && checkbox && checkbox.checked && opacity > 0);
+}
+
+function resolveOverlayPinTarget() {
+  const aVis = overlayRoleVisible('a');
+  const bVis = overlayRoleVisible('b');
+  if (!aVis && !bVis) return { role: null, aVis, bVis, reason: 'overlay_hidden' };
+  if (aVis && !bVis) {
+    overlayPinTarget = 'a';
+    return { role: 'a', aVis, bVis };
+  }
+  if (bVis && !aVis) {
+    overlayPinTarget = 'b';
+    return { role: 'b', aVis, bVis };
+  }
+  if (overlayPinTarget !== 'a' && overlayPinTarget !== 'b') overlayPinTarget = 'b';
+  return { role: overlayPinTarget, aVis, bVis };
+}
+
+function syncOverlayPinTargetUI() {
+  const group = document.getElementById('overlay-pin-target');
+  const hint = document.getElementById('comment-placement-hint');
+  if (!group || !hint) return;
+  if (currentMode !== 'overlay' || !hasB) {
+    group.style.display = 'none';
+    hint.textContent = 'Click the surface you mean';
+    return;
+  }
+  const resolved = resolveOverlayPinTarget();
+  group.style.display = 'inline-flex';
+  const btnA = document.getElementById('overlay-target-a');
+  const btnB = document.getElementById('overlay-target-b');
+  btnA.textContent = 'Previous';
+  btnA.title = `Previous · ${LABEL_A}`;
+  btnA.disabled = !resolved.aVis;
+  btnA.classList.toggle('active', resolved.role === 'a');
+  btnA.setAttribute('aria-pressed', String(resolved.role === 'a'));
+  btnB.textContent = 'Current';
+  btnB.title = `Current · ${LABEL_B}`;
+  btnB.disabled = !resolved.bVis;
+  btnB.classList.toggle('active', resolved.role === 'b');
+  btnB.setAttribute('aria-pressed', String(resolved.role === 'b'));
+  if (!resolved.role) {
+    hint.textContent = 'Show Previous or Current in Overlay controls to place a pin';
+    if (commentPlacement === 'surface') {
+      commentHoverPoint = null;
+      setCommentStatus('Show Previous or Current in Overlay controls to place a pin.');
+      updateCommentTargetPreview();
+    }
+  } else {
+    const label = resolved.role === 'b' ? `Current · ${LABEL_B}` : `Previous · ${LABEL_A}`;
+    hint.textContent = `Click ${resolved.role === 'b' ? 'Current' : 'Previous'} surface`;
+    if (commentPlacement === 'surface') {
+      setCommentStatus(`Pin target: ${label}. Click directly on the model.`);
+    }
+  }
+}
+
 function commentableModel(event=null) {
   if (currentMode === 'single-a' || currentMode === 'spec') return { model: reviewModelA, role: 'a' };
   if (currentMode === 'single-b') return { model: reviewModelB, role: 'b' };
+  if (currentMode === 'overlay') {
+    const resolved = resolveOverlayPinTarget();
+    if (!resolved.role) return { model: null, role: null, reason: 'overlay_hidden' };
+    return {
+      model: resolved.role === 'b' ? overlayModelB : overlayModelA,
+      role: resolved.role,
+    };
+  }
   if (currentMode === 'side-by-side' && event) {
     const rect = canvas.getBoundingClientRect();
     const halfWidth = rect.width / 2;
@@ -1488,6 +1699,7 @@ function commentableModel(event=null) {
 
 function placementModelForRole(role) {
   if (currentMode === 'side-by-side') return role === 'b' ? reviewSplitModelB : reviewSplitModelA;
+  if (currentMode === 'overlay') return role === 'b' ? overlayModelB : overlayModelA;
   return modelForRole(role);
 }
 
@@ -1599,7 +1811,12 @@ function beginCommentPlacement() {
   commentPlacement = 'surface';
   document.body.classList.add('placing-comment');
   setAutoRotate(false);
-  setCommentStatus('Click the exact place you mean. The nearest visible part will be selected.');
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+  } else {
+    setCommentStatus('Click the exact place you mean. The nearest visible part will be selected.');
+  }
+  updateTopbarMetrics();
   updateCommentTargetPreview();
 }
 
@@ -1651,6 +1868,7 @@ function setPendingCommentPart(partId) {
 
 function setPendingCommentScope(scope) {
   if (!pendingCommentAnchor) return;
+  if (scope === 'both' && !hasB) return;
   pendingCommentAnchor.scope = scope;
   for (const button of document.querySelectorAll('[data-comment-scope]')) {
     button.classList.toggle('active', button.dataset.commentScope === scope);
@@ -1749,7 +1967,13 @@ function onSurfaceCommentClick(event) {
   if (commentPlacement !== 'surface') return;
   const { active, hit } = surfaceCommentHit(event);
   if (!active.model) {
-    setCommentStatus('Switch to A or B mode to place a surface pin.');
+    if (active.reason === 'overlay_hidden') {
+      setCommentStatus('Show Previous or Current in Overlay controls to place a pin.');
+    } else {
+      setCommentStatus(
+        `Switch to ${hasB ? 'Previous, Current, Side-by-side, or Overlay' : singleModelRole} mode to place a surface pin.`
+      );
+    }
     return;
   }
   if (!hit) {
@@ -2051,7 +2275,9 @@ function restoreCommentView(comment) {
   const carriedMode = hasB && scope === 'a' ? 'single-a'
     : (hasB && scope === 'b' ? 'single-b' : (PARTS_MODEL === 'b' && hasB ? 'single-b' : 'single-a'));
   const mode = comment.target?.scope
-    ? (scope === 'both' && hasB ? 'side-by-side' : carriedMode)
+    ? (view.mode === 'overlay' && hasB
+        ? 'overlay'
+        : (scope === 'both' && hasB ? 'side-by-side' : carriedMode))
     : (sameViewerVersion(comment) ? view.mode : carriedMode);
   if (mode && !['agent-view', 'parts'].includes(mode)) setMode(mode);
   if (Array.isArray(view.position) && Array.isArray(view.target)) {
@@ -2364,6 +2590,7 @@ function updateCommentTargetPreview() {
     return;
   }
   const role = pendingCommentAnchor?.role || commentHoverPoint?.role || PARTS_MODEL;
+  marker.dataset.targetRole = currentMode === 'overlay' ? role : '';
   const position = projectCommentPoint(new THREE.Vector3(...rawPoint), role, rect);
   if (!position) {
     marker.style.display = 'none';
@@ -2438,11 +2665,7 @@ function setupReviewComments() {
   canvas.addEventListener('pointermove', onSurfaceCommentMove);
   canvas.addEventListener('pointerleave', onSurfaceCommentLeave);
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && (commentPlacement || pendingCommentAnchor)) {
-      cancelCommentPlacement();
-      return;
-    }
-    if (event.key.toLowerCase() === 'c' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+    if (event.key.toLowerCase() === 'c' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
       beginCommentPlacement();
     }
   });
@@ -2459,6 +2682,7 @@ window.agentcadViewer.reviewDebugState = () => ({
   comments: reviewComments,
   placement: commentPlacement,
   pending_anchor: pendingCommentAnchor,
+  overlay_pin_target: currentMode === 'overlay' ? resolveOverlayPinTarget().role : null,
 });
 window.agentcadViewer.selectedPartScreenPoint = () => {
   const meshes = partState.selected ? (partObjects.get(partState.selected) || []) : [];
@@ -2782,6 +3006,11 @@ function setupReviewPanel() {
     const report = REVIEW.validation;
     document.getElementById('review-heading').textContent = 'Validation';
     document.getElementById('btn-spec').textContent = 'Validation';
+    const closeBtn = document.getElementById('close-spec-btn');
+    if (closeBtn) {
+      closeBtn.setAttribute('aria-label', 'Close Validation');
+      closeBtn.title = 'Close Validation (Esc)';
+    }
     document.querySelector('#review-measure-section h2').textContent = 'Findings and next checks';
     pill.textContent = report.is_valid === true ? 'pass' : report.is_valid === false ? 'fail' : 'undetermined';
     pill.className = 'pill ' + (report.is_valid === true ? 'pass' : report.is_valid === false ? 'fail' : 'info');
@@ -2842,6 +3071,11 @@ function setupChangeReceiptPanel() {
   const tone = state === 'valid' ? 'pass' : state === 'invalid' ? 'fail' : 'info';
   document.getElementById('review-heading').textContent = 'Change checks';
   document.getElementById('btn-spec').textContent = 'Change checks';
+  const closeBtn = document.getElementById('close-spec-btn');
+  if (closeBtn) {
+    closeBtn.setAttribute('aria-label', 'Close Change checks');
+    closeBtn.title = 'Close Change checks (Esc)';
+  }
   const pill = document.getElementById('review-pill');
   pill.textContent = state;
   pill.className = 'pill ' + tone;
@@ -3151,18 +3385,46 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, canvas, preserveDraw
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
+function updateTopbarMetrics() {
+  const topbar = document.getElementById('viewer-topbar');
+  if (!topbar) return;
+  const rect = topbar.getBoundingClientRect();
+  const height = Math.max(Math.ceil(rect.bottom), topbar.offsetHeight || 0, 40);
+  document.body.style.setProperty('--topbar-height', `${height}px`);
+  let hudTop = height + 10;
+  const viewerWidth = parseFloat(document.body.style.getPropertyValue('--viewer-width')) || window.innerWidth;
+  if (document.body.classList.contains('split-open')) {
+    const labelL = document.getElementById('label-left');
+    if (labelL && labelL.style.display !== 'none') {
+      hudTop = Math.max(hudTop, Math.ceil(labelL.getBoundingClientRect().bottom) + 10);
+    }
+  }
+  const overlayPanel = document.getElementById('overlay-controls');
+  if (overlayPanel && overlayPanel.style.display !== 'none') {
+    const ovRect = overlayPanel.getBoundingClientRect();
+    if (ovRect.width > 0 && ovRect.right + 12 > (viewerWidth / 2) - 240) {
+      hudTop = Math.max(hudTop, Math.ceil(ovRect.bottom) + 10);
+    }
+  }
+  document.body.style.setProperty('--hud-top', `${hudTop}px`);
+}
+if (typeof ResizeObserver !== 'undefined') {
+  const topbarEl = document.getElementById('viewer-topbar');
+  if (topbarEl) new ResizeObserver(updateTopbarMetrics).observe(topbarEl);
+}
 function resize() {
   // Must NOT pass updateStyle=false here — that leaves the canvas CSS at its
   // previous size and the canvas ends up 2x the viewport on high-DPR displays,
   // pushing the model off-screen.
-  const specWidth = currentMode === "spec" && hasReview ? 396 : 0;
+  const specEl = document.getElementById('spec-panel');
+  const specWidth = currentMode === "spec" && hasReview ? (specEl?.offsetWidth || 396) : 0;
   const panel = document.getElementById('comments-panel');
   const commentWidth = panel.classList.contains('open') ? panel.offsetWidth : 0;
   const width = Math.max(1, window.innerWidth - specWidth - commentWidth);
   panel.style.right = `${specWidth}px`;
   document.body.style.setProperty('--viewer-width', `${width}px`);
-  document.getElementById('modes').style.right = `${specWidth + commentWidth + 10}px`;
   renderer.setSize(width, window.innerHeight);
+  updateTopbarMetrics();
 }
 window.addEventListener('resize', resize);
 
@@ -3602,6 +3864,31 @@ let currentScene = sceneA_single;
 let splitMode = false;
 resize();
 
+function setPrimaryLabel(text, { copyValue = '' } = {}) {
+  const labelL = document.getElementById('label-left');
+  const textEl = document.getElementById('label-left-text');
+  const copyBtn = document.getElementById('label-left-copy');
+  if (!labelL || !textEl) return;
+  textEl.textContent = text;
+  labelL.dataset.fullLabel = text;
+  labelL.dataset.copyValue = copyValue || text;
+  labelL.title = text;
+  if (copyBtn) {
+    const showCopy = Boolean(copyValue) || text.length > 28;
+    copyBtn.style.display = showCopy ? 'inline-block' : 'none';
+    copyBtn.textContent = 'Copy';
+  }
+  labelL.style.display = 'inline-flex';
+}
+
+function closeSpecPanel() {
+  if (currentMode !== 'spec') return;
+  const fallbackMode = lastNonSpecMode && lastNonSpecMode !== 'spec'
+    ? lastNonSpecMode
+    : (hasB ? 'single-b' : 'single-a');
+  setMode(fallbackMode);
+}
+
 function setMode(mode) {
   // Validate
   if (!hasB && (mode === 'single-b' || mode === 'side-by-side' || mode === 'overlay')) return;
@@ -3609,6 +3896,9 @@ function setMode(mode) {
   if (!hasPartsView && mode === 'parts') return;
   if (!hasReview && mode === 'spec') return;
 
+  if (['single-a', 'single-b', 'side-by-side', 'overlay'].includes(mode)) {
+    lastNonSpecMode = mode;
+  }
   currentMode = mode;
   const spatialCommentsAvailable = !['agent-view', 'parts'].includes(mode);
   const commentToggle = document.getElementById('comment-toggle-btn');
@@ -3626,6 +3916,11 @@ function setMode(mode) {
   document.querySelectorAll('#modes button').forEach(b => {
     b.classList.toggle('active', b.dataset.mode === mode);
   });
+  const btnSpec = document.getElementById('btn-spec');
+  if (btnSpec) {
+    btnSpec.setAttribute('aria-expanded', String(mode === 'spec'));
+    btnSpec.setAttribute('aria-pressed', String(mode === 'spec'));
+  }
 
   const agentPanel = document.getElementById('agent-view');
   const partsPanel = document.getElementById('parts-view');
@@ -3666,6 +3961,7 @@ function setMode(mode) {
     infoEl.style.display = 'none';
     pauseBtnEl.style.display = 'none';
     exportBtnEl.style.display = 'none';
+    updateTopbarMetrics();
     return;
   }
 
@@ -3676,27 +3972,32 @@ function setMode(mode) {
     infoEl.style.display = 'none';
     pauseBtnEl.style.display = 'none';
     exportBtnEl.style.display = 'none';
+    updateTopbarMetrics();
     return;
   }
+
+  const copyIdA = (REVIEW && REVIEW.change_receipt && REVIEW.change_receipt.candidate && REVIEW.change_receipt.candidate.revision_id)
+    || (VIEWER_CONTEXT && VIEWER_CONTEXT.revision_id) || '';
 
   if (mode === 'single-a') {
     clearReviewMarkers();
     currentScene = sceneA_single;
-    labelL.textContent = `${hasB ? 'Previous' : singleModelRole} · ${LABEL_A}`;
-    labelL.style.display = 'block';
+    setPrimaryLabel(`${hasB ? 'Previous' : singleModelRole} · ${LABEL_A}`, { copyValue: copyIdA });
     if (hasParts && PARTS_MODEL === 'a') partControls.style.display = 'block';
   } else if (mode === 'single-b') {
     clearReviewMarkers();
     currentScene = sceneB_single;
-    labelL.textContent = `Current · ${LABEL_B}`;
-    labelL.style.display = 'block';
+    setPrimaryLabel(`Current · ${LABEL_B}`);
     if (hasParts && PARTS_MODEL === 'b') partControls.style.display = 'block';
   } else if (mode === 'side-by-side') {
     clearReviewMarkers();
     splitMode = true;
     divider.style.display = 'block';
-    labelL.textContent = 'Previous · ' + LABEL_A; labelL.style.display = 'block';
-    labelR.textContent = 'Current · ' + LABEL_B; labelR.style.display = 'block';
+    setPrimaryLabel('Previous · ' + LABEL_A);
+    labelR.textContent = 'Current · ' + LABEL_B;
+    labelR.title = 'Current · ' + LABEL_B;
+    labelR.dataset.fullLabel = 'Current · ' + LABEL_B;
+    labelR.style.display = 'block';
   } else if (mode === 'overlay') {
     clearReviewMarkers();
     currentScene = sceneOverlay;
@@ -3705,17 +4006,34 @@ function setMode(mode) {
     currentScene = sceneA_single;
     if (hasParts && PARTS_MODEL === 'a') partControls.style.display = 'block';
     specPanel.style.display = 'grid';
-    labelL.textContent = `${hasB ? 'Previous' : singleModelRole} · ${LABEL_A}`;
-    labelL.style.display = 'block';
+    setPrimaryLabel(`${hasB ? 'Previous' : singleModelRole} · ${LABEL_A}`, { copyValue: copyIdA });
     selectFirstReviewRow();
+  }
+  updateTopbarMetrics();
+  syncOverlayPinTargetUI();
+  if (viewerReady) {
+    renderReviewComments();
+    publishViewerDebugState();
   }
 }
 
 // Overlay mode UI wiring
-document.getElementById('opacity-a').addEventListener('input', e => { tintA.opacity = e.target.value / 100; });
-document.getElementById('opacity-b').addEventListener('input', e => { tintB.opacity = e.target.value / 100; });
-document.getElementById('visible-a').addEventListener('change', e => { if (overlayModelA) overlayModelA.visible = e.target.checked; });
-document.getElementById('visible-b').addEventListener('change', e => { if (overlayModelB) overlayModelB.visible = e.target.checked; });
+document.getElementById('opacity-a').addEventListener('input', e => {
+  tintA.opacity = e.target.value / 100;
+  if (currentMode === 'overlay') syncOverlayPinTargetUI();
+});
+document.getElementById('opacity-b').addEventListener('input', e => {
+  tintB.opacity = e.target.value / 100;
+  if (currentMode === 'overlay') syncOverlayPinTargetUI();
+});
+document.getElementById('visible-a').addEventListener('change', e => {
+  if (overlayModelA) overlayModelA.visible = e.target.checked;
+  if (currentMode === 'overlay') syncOverlayPinTargetUI();
+});
+document.getElementById('visible-b').addEventListener('change', e => {
+  if (overlayModelB) overlayModelB.visible = e.target.checked;
+  if (currentMode === 'overlay') syncOverlayPinTargetUI();
+});
 
 // Pause/play
 const pauseBtn = document.getElementById('pause-btn');
