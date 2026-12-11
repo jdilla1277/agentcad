@@ -52,13 +52,14 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     position: fixed; top: 0; left: 0; width: var(--viewer-width, 100vw);
     box-sizing: border-box; padding: 10px 12px 0;
     display: flex; flex-wrap: wrap; align-items: flex-start;
-    justify-content: space-between; gap: 8px 12px;
+    gap: 8px 12px;
     z-index: 30; pointer-events: none;
   }
   body.split-open #viewer-topbar { justify-content: flex-end; }
   #viewer-topbar > * { pointer-events: auto; }
   #modes {
     position: static;
+    margin-left: auto;
     flex: 0 1 auto; max-width: 100%;
     background: rgba(255,255,255,0.92);
     border-radius: 6px; overflow: hidden;
@@ -85,7 +86,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   #label-left {
-    flex: 1 1 180px; min-width: 0; max-width: 100%;
+    flex: 0 1 auto; min-width: 0; max-width: 100%;
     align-items: center; gap: 6px;
   }
   #label-left .label-text {
@@ -118,7 +119,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     pointer-events: none; display: none;
   }
   #overlay-controls {
-    position: absolute; top: calc(var(--topbar-height, 48px) + 12px); left: 12px;
+    position: absolute; top: var(--controls-top, calc(var(--topbar-height, 48px) + 12px)); left: 12px;
     max-width: calc(var(--viewer-width, 100vw) - 24px); box-sizing: border-box;
     background: rgba(255,255,255,0.92); padding: 10px 14px;
     border-radius: 6px; font-size: 12px; color: #333;
@@ -184,9 +185,9 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #parts-view .change-kind { color: #667085; text-transform: uppercase; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
   #parts-view .change-items { color: #222; }
   #part-controls {
-    position: absolute; top: calc(var(--topbar-height, 48px) + 12px); left: 12px; z-index: 20;
+    position: absolute; top: var(--controls-top, calc(var(--topbar-height, 48px) + 12px)); left: 12px; z-index: 20;
     width: 340px; max-width: calc(var(--viewer-width, 100vw) - 24px); box-sizing: border-box;
-    max-height: calc(100vh - var(--topbar-height, 48px) - 80px); overflow: auto;
+    max-height: calc(100vh - var(--controls-top, calc(var(--topbar-height, 48px) + 12px)) - 80px); overflow: auto;
     background: rgba(255,255,255,0.94); border: 1px solid rgba(0,0,0,0.10);
     border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,0.12);
     color: #1f2933; display: none; user-select: none;
@@ -1636,6 +1637,7 @@ function syncOverlayPinTargetUI() {
   if (currentMode !== 'overlay' || !hasB) {
     group.style.display = 'none';
     hint.textContent = 'Click the surface you mean';
+    updateTopbarMetrics();
     return;
   }
   const resolved = resolveOverlayPinTarget();
@@ -1666,6 +1668,7 @@ function syncOverlayPinTargetUI() {
       setCommentStatus(`Pin target: ${label}. Click directly on the model.`);
     }
   }
+  updateTopbarMetrics();
 }
 
 function commentableModel(event=null) {
@@ -1830,6 +1833,7 @@ function cancelCommentPlacement() {
   document.getElementById('comment-part-field').classList.remove('visible');
   document.getElementById('comment-scope-field').classList.remove('visible');
   document.getElementById('comment-text').value = '';
+  updateTopbarMetrics();
   updateCommentTargetPreview();
   setCommentStatus('');
 }
@@ -1897,21 +1901,30 @@ function setupCommentScopeSelector(anchor) {
   document.getElementById('comment-scope-hint').textContent = `Previous = ${LABEL_A} · Current = ${LABEL_B}`;
 }
 
+function commentPartsForRole(role) {
+  if (!COMMENT_PARTS.length) return [];
+  const roleIndex = role ? partObjectsByRole[role] : null;
+  if (!roleIndex) return COMMENT_PARTS;
+  return COMMENT_PARTS.filter(part => (roleIndex.get(part.id) || []).length > 0);
+}
+
 function setupCommentPartSelector(anchor) {
   const field = document.getElementById('comment-part-field');
   const select = document.getElementById('comment-part-select');
   select.innerHTML = '';
-  if (!COMMENT_PARTS.length) {
+  const availableParts = commentPartsForRole(anchor.role);
+  if (!availableParts.length) {
     field.classList.remove('visible');
+    setPendingCommentPart(null);
     return;
   }
-  for (const part of COMMENT_PARTS) {
+  for (const part of availableParts) {
     const option = document.createElement('option');
     option.value = part.id;
     option.textContent = `${partLabel(part)} · ${part.id}`;
     select.appendChild(option);
   }
-  const suggested = COMMENT_PARTS.some(part => part.id === anchor.part_id) ? anchor.part_id : COMMENT_PARTS[0].id;
+  const suggested = availableParts.some(part => part.id === anchor.part_id) ? anchor.part_id : availableParts[0].id;
   select.value = suggested;
   field.classList.add('visible');
   setPendingCommentPart(suggested);
@@ -1922,6 +1935,7 @@ function openCommentComposer(anchor) {
   commentPlacement = null;
   commentHoverPoint = null;
   document.body.classList.remove('placing-comment');
+  updateTopbarMetrics();
   document.getElementById('comment-anchor-summary').textContent = pendingAnchorLabel(anchor);
   setupCommentPartSelector(anchor);
   setupCommentScopeSelector(anchor);
@@ -1984,8 +1998,10 @@ function onSurfaceCommentClick(event) {
   const worldNormal = hit.face
     ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
     : new THREE.Vector3(0, 1, 0);
-  const partId = hit.object.userData.partId || detectPartId(hit.object, COMMENT_PARTS)
+  const roleParts = commentPartsForRole(active.role);
+  const rawPartId = hit.object.userData.partId || detectPartId(hit.object, roleParts)
     || closestVisiblePartId(event.clientX, event.clientY, active);
+  const partId = roleParts.some(part => part.id === rawPartId) ? rawPartId : null;
   openCommentComposer({
     kind: 'surface',
     point_mm: yUpToCad(local),
@@ -2202,6 +2218,7 @@ function commentPartMeshes(partId, role, useCurrentParts=false) {
 function commentPartVisible(comment, role) {
   // Check the model actually drawn in this viewport. Split and overlay views
   // have their own copies, whose visibility can differ from the single view.
+  if (currentMode === 'overlay' && !overlayRoleVisible(role)) return false;
   const model = currentMode === 'side-by-side'
     ? (role === 'b' ? reviewSplitModelB : reviewSplitModelA)
     : currentMode === 'overlay' ? (role === 'b' ? overlayModelB : overlayModelA)
@@ -2280,6 +2297,23 @@ function restoreCommentView(comment) {
         : (scope === 'both' && hasB ? 'side-by-side' : carriedMode))
     : (sameViewerVersion(comment) ? view.mode : carriedMode);
   if (mode && !['agent-view', 'parts'].includes(mode)) setMode(mode);
+  if (currentMode === 'overlay' && hasB) {
+    const rolesToShow = scope === 'both' ? ['a', 'b'] : [scope];
+    for (const role of rolesToShow) {
+      if (role !== 'a' && role !== 'b') continue;
+      const checkbox = document.getElementById(role === 'b' ? 'visible-b' : 'visible-a');
+      const slider = document.getElementById(role === 'b' ? 'opacity-b' : 'opacity-a');
+      if (checkbox && !checkbox.checked) {
+        checkbox.checked = true;
+        checkbox.dispatchEvent(new Event('change'));
+      }
+      if (slider && Number(slider.value) <= 0) {
+        slider.value = '70';
+        slider.dispatchEvent(new Event('input'));
+      }
+    }
+    syncOverlayPinTargetUI();
+  }
   if (Array.isArray(view.position) && Array.isArray(view.target)) {
     camera.position.fromArray(view.position);
     controls.target.fromArray(view.target);
@@ -3392,25 +3426,36 @@ function updateTopbarMetrics() {
   const height = Math.max(Math.ceil(rect.bottom), topbar.offsetHeight || 0, 40);
   document.body.style.setProperty('--topbar-height', `${height}px`);
   let hudTop = height + 10;
-  const viewerWidth = parseFloat(document.body.style.getPropertyValue('--viewer-width')) || window.innerWidth;
   if (document.body.classList.contains('split-open')) {
     const labelL = document.getElementById('label-left');
     if (labelL && labelL.style.display !== 'none') {
       hudTop = Math.max(hudTop, Math.ceil(labelL.getBoundingClientRect().bottom) + 10);
     }
   }
-  const overlayPanel = document.getElementById('overlay-controls');
-  if (overlayPanel && overlayPanel.style.display !== 'none') {
-    const ovRect = overlayPanel.getBoundingClientRect();
-    if (ovRect.width > 0 && ovRect.right + 12 > (viewerWidth / 2) - 240) {
-      hudTop = Math.max(hudTop, Math.ceil(ovRect.bottom) + 10);
+  document.body.style.setProperty('--hud-top', `${hudTop}px`);
+
+  let controlsTop = height + 12;
+  if (document.body.classList.contains('placing-comment')) {
+    const hud = document.getElementById('comment-placement-hud');
+    const hudRect = hud ? hud.getBoundingClientRect() : null;
+    if (hudRect && hudRect.width > 0 && hudRect.height > 0) {
+      for (const id of ['part-controls', 'overlay-controls']) {
+        const panel = document.getElementById(id);
+        if (!panel || panel.style.display === 'none') continue;
+        const panelRect = panel.getBoundingClientRect();
+        if (panelRect.width > 0 && panelRect.right + 10 > hudRect.left) {
+          controlsTop = Math.max(controlsTop, Math.ceil(hudRect.bottom) + 10);
+        }
+      }
     }
   }
-  document.body.style.setProperty('--hud-top', `${hudTop}px`);
+  document.body.style.setProperty('--controls-top', `${controlsTop}px`);
 }
 if (typeof ResizeObserver !== 'undefined') {
   const topbarEl = document.getElementById('viewer-topbar');
   if (topbarEl) new ResizeObserver(updateTopbarMetrics).observe(topbarEl);
+  const hudEl = document.getElementById('comment-placement-hud');
+  if (hudEl) new ResizeObserver(updateTopbarMetrics).observe(hudEl);
 }
 function resize() {
   // Must NOT pass updateStyle=false here — that leaves the canvas CSS at its
@@ -3733,7 +3778,7 @@ function applyViewerConfig(config, { reset = false } = {}) {
       if (hasReview) setMode('spec');
       else warnings.push('Spec/validation panel is unavailable in this viewer');
     } else if (currentMode === 'spec') {
-      setMode(hasB ? 'single-b' : 'single-a');
+      closeSpecPanel();
     }
   } else if (prevPanels.spec_open === true && !config.mode && currentMode === 'spec' && DEFAULT_MODE !== 'spec') {
     const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
@@ -3885,7 +3930,7 @@ function closeSpecPanel() {
   if (currentMode !== 'spec') return;
   const fallbackMode = lastNonSpecMode && lastNonSpecMode !== 'spec'
     ? lastNonSpecMode
-    : (hasB ? 'single-b' : 'single-a');
+    : 'single-a';
   setMode(fallbackMode);
 }
 
@@ -4007,7 +4052,11 @@ function setMode(mode) {
     if (hasParts && PARTS_MODEL === 'a') partControls.style.display = 'block';
     specPanel.style.display = 'grid';
     setPrimaryLabel(`${hasB ? 'Previous' : singleModelRole} · ${LABEL_A}`, { copyValue: copyIdA });
-    selectFirstReviewRow();
+    if (document.querySelector('#spec-panel .review-row.active')) {
+      refreshActiveReviewMarkers();
+    } else {
+      selectFirstReviewRow();
+    }
   }
   updateTopbarMetrics();
   syncOverlayPinTargetUI();
@@ -4020,19 +4069,31 @@ function setMode(mode) {
 // Overlay mode UI wiring
 document.getElementById('opacity-a').addEventListener('input', e => {
   tintA.opacity = e.target.value / 100;
-  if (currentMode === 'overlay') syncOverlayPinTargetUI();
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+    updateCommentPins();
+  }
 });
 document.getElementById('opacity-b').addEventListener('input', e => {
   tintB.opacity = e.target.value / 100;
-  if (currentMode === 'overlay') syncOverlayPinTargetUI();
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+    updateCommentPins();
+  }
 });
 document.getElementById('visible-a').addEventListener('change', e => {
   if (overlayModelA) overlayModelA.visible = e.target.checked;
-  if (currentMode === 'overlay') syncOverlayPinTargetUI();
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+    updateCommentPins();
+  }
 });
 document.getElementById('visible-b').addEventListener('change', e => {
   if (overlayModelB) overlayModelB.visible = e.target.checked;
-  if (currentMode === 'overlay') syncOverlayPinTargetUI();
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+    updateCommentPins();
+  }
 });
 
 // Pause/play

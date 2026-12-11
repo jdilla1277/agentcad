@@ -153,7 +153,8 @@ def test_overlay_surface_pinning_matrix(engine, runner, isolated_dir, monkeypatc
             assert "A or B" not in status_text
             page.keyboard.press("Escape")
 
-            # 5. Re-enable both, place a pin with Both scope, then verify clicking C1 restores overlay.
+            # 5. Re-enable both, place a pin with Both scope, then verify 0% opacity hiding
+            # and clicking saved Overlay comments restores hidden / 0%-opacity targets.
             frame.check("#visible-a")
             frame.check("#visible-b")
             frame.click("#new-comment-btn")
@@ -168,6 +169,35 @@ def test_overlay_surface_pinning_matrix(engine, runner, isolated_dir, monkeypatc
             assert c3["target"]["model"] == "both"
             assert c3["target"]["source_model"] in {"a", "b"}
             assert c3["source_version"] in {1, 2}
+
+            # Setting Current opacity to 0% must hide C1's pin in Overlay mode.
+            pin_c1 = frame.locator('.comment-pin[data-comment-id="C1"]')
+            pin_c2 = frame.locator('.comment-pin[data-comment-id="C2"]')
+            assert pin_c1.is_visible()
+            assert pin_c2.is_visible()
+            frame.locator("#opacity-b").fill("0")
+            frame.locator("#opacity-b").dispatch_event("input")
+            assert pin_c1.is_hidden()
+            assert pin_c2.is_visible()
+
+            # Clicking C1 while Current is unchecked and at 0% opacity must restore Current & show pin.
+            frame.uncheck("#visible-b")
+            frame.locator('.comment-row[data-comment-id="C1"]').click()
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "overlay"
+            assert frame.locator("#visible-b").is_checked()
+            assert int(frame.locator("#opacity-b").input_value()) > 0
+            assert pin_c1.is_visible()
+
+            # Clicking Both-scoped C3 while Previous is at 0% opacity restores Previous too.
+            frame.locator("#opacity-a").fill("0")
+            frame.locator("#opacity-a").dispatch_event("input")
+            assert pin_c2.is_hidden()
+            frame.locator('.comment-row[data-comment-id="C3"]').click()
+            assert frame.locator("#visible-a").is_checked()
+            assert int(frame.locator("#opacity-a").input_value()) > 0
+            assert frame.locator("#visible-b").is_checked()
+            assert int(frame.locator("#opacity-b").input_value()) > 0
+            assert pin_c2.is_visible()
 
             # Switching away and clicking saved Overlay comment C1 restores Overlay mode.
             frame.click("#btn-single-a")
@@ -307,7 +337,21 @@ def test_topbar_non_overlap_and_spec_panel_dismissal(engine, runner, isolated_di
             page.goto(v2["project_viewer"]["url"])
             frame = _wait_for_active_frame(page)
 
-            for width, height in ((1400, 900), (900, 700), (640, 700)):
+            # Verify #modes stays anchored top-right (no horizontal jump) when #label-left hides,
+            # and #label-left hugs its text rather than stretching across the topbar.
+            page.set_viewport_size({"width": 1400, "height": 900})
+            frame.click("#btn-single-b")
+            frame.wait_for_timeout(100)
+            modes_x_single = frame.locator("#modes").bounding_box()["x"]
+            label_box = frame.locator("#label-left").bounding_box()
+            assert label_box["width"] < 480, f"#label-left stretched too wide: {label_box}"
+            for btn in ("#btn-overlay", "#btn-parts", "#btn-agent", "#btn-side", "#btn-single-b"):
+                frame.click(btn)
+                frame.wait_for_timeout(80)
+                modes_x = frame.locator("#modes").bounding_box()["x"]
+                assert abs(modes_x - modes_x_single) < 2.0, f"#modes jumped on {btn}: {modes_x_single} -> {modes_x}"
+
+            for width, height in ((1500, 900), (1450, 900), (1400, 900), (1370, 900), (900, 700), (640, 700)):
                 page.set_viewport_size({"width": width, "height": height})
                 frame.click("#btn-side")
                 frame.wait_for_timeout(100)
@@ -319,25 +363,124 @@ def test_topbar_non_overlap_and_spec_panel_dismissal(engine, runner, isolated_di
                 assert not _boxes_overlap(left_box, right_box), f"side left/right overlap at {width}x{height}"
 
                 frame.click("#btn-overlay")
-                frame.click("#comment-toggle-btn") if not frame.evaluate("window.agentcadViewer.debugState().comments_open") else None
+                if not frame.evaluate("window.agentcadViewer.debugState().comments_open"):
+                    frame.click("#comment-toggle-btn")
                 frame.click("#new-comment-btn")
-                frame.wait_for_timeout(100)
+                frame.wait_for_timeout(120)
                 modes_box = frame.locator("#modes").bounding_box()
                 ov_box = frame.locator("#overlay-controls").bounding_box()
                 hud_box = frame.locator("#comment-placement-hud").bounding_box()
                 assert not _boxes_overlap(modes_box, ov_box), f"overlay modes/controls overlap at {width}x{height}"
                 assert not _boxes_overlap(modes_box, hud_box), f"overlay modes/hud overlap at {width}x{height}"
-                assert not _boxes_overlap(ov_box, hud_box), f"overlay controls/hud overlap at {width}x{height}"
+                assert not _boxes_overlap(ov_box, hud_box), f"overlay controls/hud overlap at {width}x{height}: {ov_box} vs {hud_box}"
                 page.keyboard.press("Escape")
 
                 frame.click("#btn-single-b")
-                frame.wait_for_timeout(100)
+                frame.click("#new-comment-btn")
+                frame.wait_for_timeout(120)
                 modes_box = frame.locator("#modes").bounding_box()
                 label_box = frame.locator("#label-left").bounding_box()
                 parts_box = frame.locator("#part-controls").bounding_box()
+                hud_box = frame.locator("#comment-placement-hud").bounding_box()
+                tools_box = frame.locator("#viewer-tools").bounding_box()
                 assert not _boxes_overlap(modes_box, label_box), f"single modes/label overlap at {width}x{height}"
                 assert not _boxes_overlap(modes_box, parts_box), f"single modes/parts overlap at {width}x{height}"
                 assert not _boxes_overlap(label_box, parts_box), f"single label/parts overlap at {width}x{height}"
+                assert not _boxes_overlap(parts_box, hud_box), f"single parts/hud overlap at {width}x{height}: {parts_box} vs {hud_box}"
+                assert not _boxes_overlap(modes_box, hud_box), f"single modes/hud overlap at {width}x{height}"
+                assert not _boxes_overlap(parts_box, tools_box), f"single parts/tools overlap at {width}x{height}"
+                page.keyboard.press("Escape")
+                frame.wait_for_timeout(80)
+                parts_after = frame.locator("#part-controls").bounding_box()
+                assert parts_after["y"] <= parts_box["y"] + 1
+
+            assert not errors
+        finally:
+            browser.close()
+            live.stop_service()
+
+
+@pytest.mark.browser
+@pytest.mark.timeout(240)
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_overlay_unnamed_previous_and_two_file_spec_close(engine, runner, isolated_dir, monkeypatch):
+    """Regressions for PR #337 review:
+    - Pinning Previous in Overlay when Previous is an unnamed STEP (and Current has named parts)
+      leaves part_id=None instead of assigning a Current-only part_id that turns the pin Unplaced.
+    - Closing #spec-panel on a 2-file --measure view stays on Model A (single-a) instead of
+      swapping to Model B (single-b), and reopening preserves the selected review row."""
+    if os.environ.get("AGENTCAD_BROWSER_SMOKE") != "1":
+        pytest.skip("set AGENTCAD_BROWSER_SMOKE=1")
+    from build123d import Cylinder, Pos
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    _invoke(runner, "init", "--name", "mismatched-parts-smoke", "--no-agent-setup")
+    (isolated_dir / "named.py").write_text(
+        'show_object(Box(36, 26, 8), id="base", name="Base")\n'
+        'show_object(Pos(0, 0, 8) * Box(16, 16, 10), id="lid", name="Lid")\n'
+    )
+    v1 = _invoke(runner, "run", "named.py", "--label", "named-v1", "--no-preview", "--no-diff", "--no-daemon")
+    named_step = str(isolated_dir / v1["outputs"]["step"])
+
+    raw_a = isolated_dir / "raw_a.step"
+    export_step(Box(36, 26, 8), str(raw_a))
+
+    # Build a single-file model with two cylindrical holes so --measure yields multiple check rows.
+    holed_step = isolated_dir / "holed.step"
+    holed = Box(40, 30, 8) - Pos(-8, 0, 0) * Cylinder(3, 12) - Pos(8, 0, 0) * Cylinder(4, 12)
+    export_step(holed, str(holed_step))
+
+    overlay_view = _invoke(runner, "view", str(raw_a), named_step, "--overlay", "--no-open")
+
+    with sync_playwright() as playwright:
+        browser = getattr(playwright, engine).launch(headless=True)
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            # 1. Overlay with unnamed raw_a.step (Previous) vs named_v1 (Current).
+            page.goto(overlay_view["url"])
+            frame = _wait_for_active_frame(page)
+            frame.click("#pause-btn")
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "overlay"
+            frame.click("#comment-toggle-btn")
+            frame.click("#new-comment-btn")
+            frame.click("#overlay-target-a")
+            box = frame.locator("#canvas").bounding_box()
+            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            frame.locator("#comment-composer.open").wait_for(timeout=10_000)
+            assert frame.locator("#comment-part-field").is_hidden()
+            assert frame.evaluate("window.agentcadViewer.reviewDebugState().pending_anchor.part_id") is None
+            frame.fill("#comment-text", "Pin on unnamed Previous STEP")
+            frame.click("#send-comment-btn")
+            frame.wait_for_function("() => window.agentcadViewer.reviewDebugState().comments.length === 1", timeout=10_000)
+            c1 = frame.evaluate("window.agentcadViewer.reviewDebugState().comments[0]")
+            assert c1["target"]["part_id"] is None
+            assert c1["target"]["source_model"] == "a"
+            assert frame.locator(".comment-unplaced").count() == 0
+            assert frame.locator('.comment-pin[data-comment-id="C1"]').is_visible()
+
+            # 2. Two-file --measure view opens in spec mode on Model A.
+            measure_view = _invoke(runner, "view", str(holed_step), str(raw_a), "--measure", "--no-open")
+            page.goto(measure_view["url"])
+            frame = _wait_for_active_frame(page)
+            frame.locator("#spec-panel").wait_for(state="visible", timeout=15_000)
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "spec"
+            rows = frame.locator("#spec-panel .review-row")
+            assert rows.count() >= 2, f"Expected >= 2 measure rows, got {rows.count()}"
+            rows.nth(1).click()
+            assert "active" in (rows.nth(1).get_attribute("class") or "")
+
+            # Closing #spec-panel must keep Model A (single-a), not swap to Model B (single-b).
+            frame.click("#close-spec-btn")
+            assert frame.locator("#spec-panel").is_hidden()
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "single-a"
+
+            # Reopening #spec-panel must preserve row 1's active selection.
+            frame.click("#btn-spec")
+            assert frame.locator("#spec-panel").is_visible()
+            assert "active" in (rows.nth(1).get_attribute("class") or "")
 
             assert not errors
         finally:
