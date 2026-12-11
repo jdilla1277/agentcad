@@ -500,6 +500,7 @@ def inspect_cmd(
 
         layout = get_project()
         recorded = resolve_recorded_version_assets(layout, file)
+        resolved_source = layout.response_path(Path(file))
         view_action = f"agentcad view {shlex.quote(file)}" + (f" --entity-id {shlex.quote(entity_id)}" if entity_id else "")
         if layout.configured:
             view_action += " --build-dir " + shlex.quote(str(layout.build_root))
@@ -514,7 +515,7 @@ def inspect_cmd(
                 layout,
                 version=recorded["version"] if recorded else None,
                 label=recorded["label"] if recorded else None,
-                source=layout.response_path(Path(file)),
+                source=resolved_source,
                 selected_ids=[entity_id] if entity_id else None,
             ),
             "viewer_handoff": {
@@ -522,7 +523,7 @@ def inspect_cmd(
                 "mcp": {
                     "tool": "view",
                     "arguments": {
-                        "file": file,
+                        "file": resolved_source,
                         "cwd": str(layout.project_root),
                         **({"config": {"handoff": {"selected_entity_ids": [entity_id]}}} if entity_id else {}),
                         **({"build_dir": str(layout.build_root)} if layout.configured else {}),

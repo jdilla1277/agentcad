@@ -355,3 +355,104 @@ def test_mcp_review_and_viewer_config_tools_closed_contracts_and_roundtrip(
     finally:
         # Stop configured build_dir's viewer service.
         server.viewer(cwd=str(isolated_dir), action="stop", build_dir=build_dir)
+
+
+def test_retained_revision_viewer_config_is_scoped_and_no_open_keeps_live_url(
+    runner, isolated_dir, monkeypatch
+):
+    """PR 2 review #3: view r_<id> --experimental-changes scopes viewer_config strictly
+    to that pinned revision (no project-wide leak) and --no-open returns a live HTTP URL."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    monkeypatch.setattr("webbrowser.open", lambda url: True)
+    try:
+        assert runner.invoke(cli, ["init", "--name", "scoped-rev", "--no-agent-setup"]).exit_code == 0
+        (isolated_dir / "part.py").write_text("show_object(Box(20, 20, 10))\n")
+        acc = runner.invoke(
+            cli,
+            ["run", "part.py", "--label", "base", "--no-preview", "--no-diff", "--no-view", "--no-daemon", "--experimental-changes"],
+        )
+        assert acc.exit_code == 0, acc.output
+        rev_acc = json.loads(acc.stdout)["change"]["revision_id"]
+
+        (isolated_dir / "part.py").write_text("show_object(Box(24, 20, 10))\n")
+        stg = runner.invoke(
+            cli,
+            ["run", "part.py", "--label", "staged", "--stage", "--no-preview", "--no-diff", "--no-view", "--no-daemon", "--experimental-changes"],
+        )
+        assert stg.exit_code == 0, stg.output
+        rev_stg = json.loads(stg.stdout)["change"]["revision_id"]
+
+        # Service was NOT started by --no-view runs; `view r_<staged> --no-open` must still
+        # return a canonical live HTTP URL with comments_enabled=True and scoped viewer_config.
+        viewed = runner.invoke(
+            cli,
+            [
+                "view", rev_stg, "--experimental-changes", "--no-open",
+                "--camera", "bottom", "--label", "Staged check", "--note", "Only for staged",
+            ],
+        )
+        assert viewed.exit_code == 0, viewed.output
+        vdata = json.loads(viewed.stdout)
+        assert vdata["url"].startswith("http://127.0.0.1:")
+        assert f"?revision={rev_stg}" in vdata["url"]
+        assert vdata["project_viewer"]["comments_enabled"] is True
+        assert vdata["project_viewer"]["opened"] is False
+        assert vdata["viewer_config"]["camera"] == {"preset": "bottom"}
+
+        token = live.project_token(isolated_dir)
+        port = live.service_status()["port"]
+        # Pinned rev_stg sees its scoped viewer_config.
+        with _http_get(f"http://127.0.0.1:{port}/projects/{token}/state?client=pin-stg&revision={rev_stg}") as resp:
+            stg_state = json.loads(resp.read().decode("utf-8"))
+        assert stg_state["viewer_config"]["config_nonce"] == vdata["viewer_config"]["config_nonce"]
+
+        # Unpinned working tab and another pinned revision must NOT inherit rev_stg's config.
+        with _http_get(f"http://127.0.0.1:{port}/projects/{token}/state?client=working") as resp:
+            working_state = json.loads(resp.read().decode("utf-8"))
+        assert working_state.get("viewer_config") is None
+
+        with _http_get(f"http://127.0.0.1:{port}/projects/{token}/state?client=pin-acc&revision={rev_acc}") as resp:
+            acc_state = json.loads(resp.read().decode("utf-8"))
+        assert acc_state.get("viewer_config") is None
+
+        # Re-viewing rev_stg without config clears its scoped config.
+        cleared = runner.invoke(cli, ["view", rev_stg, "--experimental-changes", "--no-open"])
+        assert cleared.exit_code == 0, cleared.output
+        with _http_get(f"http://127.0.0.1:{port}/projects/{token}/state?client=pin-stg&revision={rev_stg}") as resp:
+            stg_state_after = json.loads(resp.read().decode("utf-8"))
+        assert stg_state_after.get("viewer_config") is None
+    finally:
+        live.stop_service()
+
+
+def test_inspect_entity_handoff_from_subdirectory_is_callable_in_mcp_view(
+    runner, isolated_dir, monkeypatch
+):
+    """PR 2 review #4: inspect --id invoked from a subdirectory emits an MCP view
+    handoff whose `file` resolves cleanly relative to `cwd` (`project_root`)."""
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    monkeypatch.setattr("webbrowser.open", lambda url: True)
+    try:
+        assert runner.invoke(cli, ["init", "--name", "subdir-handoff", "--no-agent-setup"]).exit_code == 0
+        (isolated_dir / "part.py").write_text("show_object(Box(20, 20, 10))\n")
+        run_res = runner.invoke(cli, ["run", "part.py", "--label", "v1", "--no-preview", "--no-diff", "--no-view", "--no-daemon"])
+        assert run_res.exit_code == 0, run_res.output
+        run_data = json.loads(run_res.stdout)
+        step_rel = run_data["outputs"]["step"]
+        face_id = run_data["geometry_manifest"]["sample_ids"]["face"]
+
+        subdir = isolated_dir / "sub"
+        subdir.mkdir()
+        monkeypatch.chdir(subdir)
+        insp = runner.invoke(cli, ["inspect", f"../{step_rel}", "--id", face_id])
+        assert insp.exit_code == 0, insp.output
+        insp_data = json.loads(insp.stdout)
+        mcp_args = insp_data["viewer_handoff"]["mcp"]["arguments"]
+        assert mcp_args["cwd"] == str(isolated_dir.resolve())
+        assert not mcp_args["file"].startswith("..")
+
+        viewed = server.view(**mcp_args, open_browser=False)
+        assert viewed["status"] == "success", viewed
+        assert viewed["context"]["selected_ids"] == [face_id]
+    finally:
+        live.stop_service()

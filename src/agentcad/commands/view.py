@@ -821,11 +821,13 @@ window.addEventListener('message', event => {
       });
       return;
     }
-    const warnings = applyViewerConfig(event.data.config);
+    const isReset = Boolean(event.data.reset) || event.data.config === null;
+    const warnings = applyViewerConfig(event.data.config, { reset: isReset });
     renderFrame();
     tellProject('agentcad:configured', {
       applied: true,
-      nonce: event.data.config?.config_nonce || null,
+      reset: isReset,
+      nonce: isReset ? null : (event.data.config?.config_nonce || null),
       warnings,
     });
   }
@@ -3321,11 +3323,55 @@ function visibleModelBox() {
   return box.isEmpty() ? combinedBox : box;
 }
 
-function applyViewerConfig(config) {
+function resetBaselinePartState() {
+  partState.selected = (PART_REVIEW && (PART_REVIEW.selected || PART_REVIEW.focus)) || null;
+  partState.focus = (PART_REVIEW && PART_REVIEW.focus) || null;
+  partState.hidden = new Set((PART_REVIEW && PART_REVIEW.hidden) || []);
+  partState.isolated = new Set((PART_REVIEW && PART_REVIEW.isolated) || []);
+  partState.ghostRest = Boolean(PART_REVIEW && PART_REVIEW.ghost_rest);
+}
+
+function activeSceneModelForCamera() {
+  if (currentMode === 'single-b') return reviewModelB || reviewModelA;
+  if (currentMode === 'overlay') return overlayModelB || overlayModelA || reviewModelA;
+  if (currentMode === 'side-by-side') return reviewSplitModelB || reviewSplitModelA || reviewModelA;
+  return reviewModelA || reviewModelB;
+}
+
+function cadCameraPointToWorld(point) {
+  const local = cadToYUp(point);
+  const model = activeSceneModelForCamera();
+  if (model) {
+    model.updateWorldMatrix(true, false);
+    return model.localToWorld(local);
+  }
+  return local;
+}
+
+function applyViewerConfig(config, { reset = false } = {}) {
   const warnings = [];
+  const prevConfig = activeViewerConfig;
+
+  if (reset || config === null) {
+    activeViewerConfig = null;
+    const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
+    if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
+    resetBaselinePartState();
+    applyPartState();
+    setCommentPanel(false, { preserveCamera: true });
+    renderAgentHandoffBanner(null);
+    fitCamera();
+    if (PART_REVIEW && partState.focus) focusPart(partState.focus);
+    renderReviewComments();
+    publishViewerDebugState();
+    return warnings;
+  }
+
   if (!config || typeof config !== 'object') return warnings;
   activeViewerConfig = config;
 
+  // Each configure call replaces the active ViewerConfig rather than merging:
+  // restore baseline mode/parts/handoff/panel defaults for omitted fields.
   if (config.mode) {
     const btn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === config.mode);
     if (btn && !btn.disabled) {
@@ -3333,8 +3379,12 @@ function applyViewerConfig(config) {
     } else {
       warnings.push(`Mode '${config.mode}' is unavailable in this viewer`);
     }
+  } else if (prevConfig && prevConfig.mode && !(config.panels && config.panels.spec_open === true)) {
+    const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
+    if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
   }
 
+  resetBaselinePartState();
   let focusIds = [];
   if (config.parts && typeof config.parts === 'object') {
     const p = config.parts;
@@ -3377,8 +3427,8 @@ function applyViewerConfig(config) {
         focusIds = ids;
       }
     }
-    applyPartState();
   }
+  applyPartState();
 
   if (config.camera && typeof config.camera === 'object') {
     setAutoRotate(false);
@@ -3391,41 +3441,55 @@ function applyViewerConfig(config) {
       Array.isArray(cam.position) && cam.position.length === 3 && cam.position.every(Number.isFinite)
       && Array.isArray(cam.target) && cam.target.length === 3 && cam.target.every(Number.isFinite)
     ) {
+      const worldPos = cadCameraPointToWorld(cam.position);
+      const worldTarget = cadCameraPointToWorld(cam.target);
+      const dist = Math.max(worldPos.distanceTo(worldTarget), 0.1);
+      const sceneBox = visibleModelBox();
+      const radius = sceneBox.isEmpty() ? dist : Math.max(sceneBox.getBoundingSphere(new THREE.Sphere()).radius, 0.01);
       controls.enableDamping = false;
       controls.update();
-      camera.position.fromArray(cam.position);
-      controls.target.fromArray(cam.target);
+      camera.position.copy(worldPos);
+      controls.target.copy(worldTarget);
+      camera.near = Math.max(Math.min(radius, dist) * 0.001, 0.01);
+      camera.far = Math.max(radius * 100, dist + radius * 4, 1000);
       camera.lookAt(controls.target);
+      camera.updateProjectionMatrix();
       controls.update();
       controls.enableDamping = true;
     }
   } else if (focusIds.length) {
     focusPartIds(focusIds);
+  } else if (prevConfig && (prevConfig.camera || prevConfig.parts?.focus || prevConfig.parts?.focus_group)) {
+    fitCamera();
+    if (PART_REVIEW && partState.focus) focusPart(partState.focus);
   }
 
-  if (config.panels && typeof config.panels === 'object') {
-    if (typeof config.panels.spec_open === 'boolean') {
-      if (config.panels.spec_open) {
-        if (hasReview) setMode('spec');
-        else warnings.push('Spec/validation panel is unavailable in this viewer');
-      } else if (currentMode === 'spec') {
-        setMode(hasB ? 'single-b' : 'single-a');
-      }
+  const prevPanels = prevConfig && prevConfig.panels ? prevConfig.panels : {};
+  const nextPanels = config.panels && typeof config.panels === 'object' ? config.panels : {};
+  if (typeof nextPanels.spec_open === 'boolean') {
+    if (nextPanels.spec_open) {
+      if (hasReview) setMode('spec');
+      else warnings.push('Spec/validation panel is unavailable in this viewer');
+    } else if (currentMode === 'spec') {
+      setMode(hasB ? 'single-b' : 'single-a');
     }
-    if (typeof config.panels.comments_open === 'boolean') {
-      if (!config.panels.comments_open) {
-        setCommentPanel(false, { preserveCamera: true });
-      } else if (reviewEnabled && !['parts', 'agent-view'].includes(currentMode)) {
-        setCommentPanel(true, { preserveCamera: true });
-      } else if (!reviewEnabled) {
-        warnings.push('Comments require the live HTTP viewer');
-      }
+  } else if (prevPanels.spec_open === true && !config.mode && currentMode === 'spec' && DEFAULT_MODE !== 'spec') {
+    const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
+    if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
+  }
+  if (typeof nextPanels.comments_open === 'boolean') {
+    if (!nextPanels.comments_open) {
+      setCommentPanel(false, { preserveCamera: true });
+    } else if (reviewEnabled && !['parts', 'agent-view'].includes(currentMode)) {
+      setCommentPanel(true, { preserveCamera: true });
+    } else if (!reviewEnabled) {
+      warnings.push('Comments require the live HTTP viewer');
     }
+  } else if (prevPanels.comments_open === true) {
+    setCommentPanel(false, { preserveCamera: true });
   }
 
-  if ('handoff' in config) {
-    renderAgentHandoffBanner(config.handoff);
-  }
+  renderAgentHandoffBanner(config.handoff || null);
 
   renderReviewComments();
   publishViewerDebugState();
@@ -4364,14 +4428,18 @@ def view(
         revision_id = file
         if not with_measure and not with_validation:
             try:
-                from agentcad import project_viewer as live
-                from agentcad.working_viewer import prepare, reference
+                from agentcad.working_viewer import prepare, reference, set_revision_viewer_config
                 item = prepare(store.root, revision_id, ensure_live_url=True)
                 if item is None:
                     _error("This revision has no renderable geometry. Inspect its retained source and diagnostics; no older model was substituted.")
-                if viewer_config is not None:
-                    live.set_viewer_config(store.root, viewer_config)
-                project = reference(store.root, revision_id, open_browser=open_browser, pinned=True)
+                set_revision_viewer_config(store.root, revision_id, viewer_config)
+                project = reference(
+                    store.root,
+                    revision_id,
+                    open_browser=open_browser,
+                    pinned=True,
+                    ensure_live=True,
+                )
                 html = store.root / item["html"]
                 canonical_url = project.get("url") or html.as_uri()
                 retained_response = {

@@ -276,7 +276,7 @@ SECTIONS = {
         "  Declarative ViewerConfig (replaces active config; --reset-config clears):\n"
         "    mode: single-a|single-b|side-by-side|overlay|agent-view|parts|spec\n"
         "    camera: {preset: iso|top|bottom|front|back|left|right|lower_iso}\n"
-        "            or {position: [x,y,z], target: [x,y,z]}\n"
+        "            or {position: [x,y,z], target: [x,y,z]} (CAD mm)\n"
         "    parts: {selected, focus, isolated: [...], hidden: [...],\n"
         "            focus_group, isolated_groups: [...], hidden_groups: [...],\n"
         "            ghost_rest: bool}\n"

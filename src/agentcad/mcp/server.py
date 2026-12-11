@@ -1490,7 +1490,7 @@ def viewer(
     ViewerConfig keys:
       mode: 'single-a'|'single-b'|'side-by-side'|'overlay'|'agent-view'|'parts'|'spec'
       camera: {'preset': 'iso'|'top'|'bottom'|'front'|'back'|'left'|'right'|'lower_iso'}
-              or {'position': [x, y, z], 'target': [x, y, z]}
+              or {'position': [x, y, z], 'target': [x, y, z]} (CAD mm)
       parts: {'selected', 'focus', 'isolated': [...], 'hidden': [...],
               'focus_group', 'isolated_groups': [...], 'hidden_groups': [...],
               'ghost_rest': bool}

@@ -189,6 +189,8 @@ class Handler(BaseHTTPRequestHandler):
                         self.reply(400, {"error": "Use an exact retained revision ID for a pin"})
                         return
                     result.update(state(record["root"], record, revision))
+                    if revision is not None:
+                        result["viewer_config"] = (record.get("revision_viewer_configs") or {}).get(revision)
                 self.reply(200, result)
             elif record.get("working_snapshots") and re.fullmatch(r"evidence/r_[a-f0-9]{32}\.json", route):
                 from agentcad.working_viewer import evidence

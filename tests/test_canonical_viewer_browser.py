@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
-from build123d import Box, export_step
+from build123d import Box, Pos, export_step
 
 from agentcad import project_viewer as live
 from agentcad.cli import cli
@@ -507,7 +507,7 @@ def test_live_tab_steering_via_viewer_configure_and_draft_protection(
             assert state2["comments_open"] is False
             assert state2["camera"]["position"][1] > state2["camera"]["target"][1]
 
-            # 4. Steer part isolation + ghosting in place on Current (single-b).
+            # 4. Steer part isolation + ghosting + handoff banner in place on Current (single-b).
             cfg3 = _invoke(
                 runner,
                 "viewer", "configure",
@@ -515,6 +515,8 @@ def test_live_tab_steering_via_viewer_configure_and_draft_protection(
                 "--isolate", "lid",
                 "--focus", "lid",
                 "--ghost-rest",
+                "--label", "Lid check",
+                "--note", "Inspect lid",
             )
             nonce3 = cfg3["viewer_config"]["config_nonce"]
             frame.wait_for_function(
@@ -526,6 +528,79 @@ def test_live_tab_steering_via_viewer_configure_and_draft_protection(
             assert state3["mode"] == "single-b"
             assert state3["ghost_rest"] is True
             assert {p["id"]: p for p in state3["parts"]}["lid"]["isolated"] is True
+            assert frame.locator("#agent-handoff-banner.visible").is_visible()
+
+            # 5. Consecutive `viewer configure` REPLACES prior config instead of accumulating
+            #    stale isolated parts, ghost_rest, or handoff banner.
+            cfg4 = _invoke(runner, "viewer", "configure", "--camera", "top")
+            nonce4 = cfg4["viewer_config"]["config_nonce"]
+            frame.wait_for_function(
+                "n => window.agentcadViewer?.debugState()?.viewer_config?.config_nonce === n",
+                arg=nonce4,
+                timeout=30000,
+            )
+            assert frame.evaluate("window.__steerMarker") == "same-iframe"
+            state4 = frame.evaluate("window.agentcadViewer.debugState()")
+            assert state4["ghost_rest"] is False
+            assert {p["id"]: p for p in state4["parts"]}["lid"]["isolated"] is False
+            assert frame.locator("#agent-handoff-banner.visible").count() == 0
+
+            # 6. `--reset-config` clears the active config live in place on the open tab.
+            cfg5 = _invoke(
+                runner,
+                "viewer", "configure",
+                "--isolate", "lid",
+                "--ghost-rest",
+                "--comments-open",
+                "--label", "Temporary banner",
+            )
+            frame.wait_for_function(
+                "n => window.agentcadViewer?.debugState()?.viewer_config?.config_nonce === n",
+                arg=cfg5["viewer_config"]["config_nonce"],
+                timeout=30000,
+            )
+            assert frame.locator("#agent-handoff-banner.visible").is_visible()
+            _invoke(runner, "viewer", "configure", "--reset-config")
+            frame.wait_for_function(
+                "() => window.agentcadViewer?.debugState()?.viewer_config === null",
+                timeout=30000,
+            )
+            assert frame.evaluate("window.__steerMarker") == "same-iframe"
+            state_reset = frame.evaluate("window.agentcadViewer.debugState()")
+            assert state_reset["ghost_rest"] is False
+            assert {p["id"]: p for p in state_reset["parts"]}["lid"]["isolated"] is False
+            assert state_reset["comments_open"] is False
+            assert frame.locator("#agent-handoff-banner.visible").count() == 0
+
+            # 7. Explicit CAD camera {position, target} frames an off-origin part at Pos(0, 0, 80)
+            #    in Three.js centered Y-up space with updated clip planes.
+            off_origin = isolated_dir / "off_origin.step"
+            export_step(Pos(0, 0, 80) * Box(20, 20, 20), str(off_origin))
+            off_view = _invoke(
+                runner,
+                "view", str(off_origin),
+                "--config-json", json.dumps({"camera": {"position": [0, -35, 80], "target": [0, 0, 80]}}),
+            )
+            page.wait_for_function(
+                "() => document.querySelector('#status').textContent.includes('off_origin')",
+                timeout=60000,
+            )
+            frame = _wait_for_active_frame(page)
+            cam = frame.evaluate("window.agentcadViewer.debugState().camera")
+            # Target maps to centered model origin (~[0, 0, 0]); camera sits ~35mm in front (+Z in Y-up).
+            assert abs(cam["target"][0]) < 1.0 and abs(cam["target"][1]) < 1.0 and abs(cam["target"][2]) < 1.0
+            assert abs(cam["position"][0]) < 1.0 and abs(cam["position"][1]) < 1.0 and abs(cam["position"][2] - 35.0) < 1.0
+            # Verify the center pixel of the rendered WebGL canvas is model geometry (not #efefef background).
+            center_rgb = frame.evaluate("""() => {
+                const c = document.getElementById('canvas');
+                const tmp = document.createElement('canvas');
+                tmp.width = c.width; tmp.height = c.height;
+                const ctx = tmp.getContext('2d');
+                ctx.drawImage(c, 0, 0);
+                const d = ctx.getImageData(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1).data;
+                return [d[0], d[1], d[2]];
+            }""")
+            assert center_rgb != [239, 239, 239], f"Camera aimed at background instead of off-origin part: {center_rgb}"
             assert not errors
         finally:
             browser.close()

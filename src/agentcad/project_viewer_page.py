@@ -290,8 +290,14 @@ function load(latest) {
 function maybeApplyViewerConfig() {
   if (!current || pending) return;
   const cfg = latestState?.viewer_config;
-  if (!cfg || !cfg.config_nonce || cfg.config_nonce === lastAppliedConfigNonce) return;
-  send(current, 'agentcad:configure', {config: cfg});
+  if (!cfg || !cfg.config_nonce) {
+    if (lastAppliedConfigNonce !== null) {
+      send(current, 'agentcad:configure', {config: null, reset: true});
+    }
+    return;
+  }
+  if (cfg.config_nonce === lastAppliedConfigNonce) return;
+  send(current, 'agentcad:configure', {config: cfg, reset: false});
 }
 window.addEventListener('message', event => {
   if (event.origin !== location.origin) return;
@@ -302,7 +308,9 @@ window.addEventListener('message', event => {
       restoreWarning = ' — ' + (data.busyReason || 'Finish current action to apply viewer update');
       showStatus(); return;
     }
-    lastAppliedConfigNonce = data.nonce || latestState?.viewer_config?.config_nonce || lastAppliedConfigNonce;
+    lastAppliedConfigNonce = data.reset
+      ? null
+      : (data.nonce || latestState?.viewer_config?.config_nonce || lastAppliedConfigNonce);
     restoreWarning = Array.isArray(data.warnings) && data.warnings.length ? ' — ' + data.warnings[0] : '';
     showStatus();
     return;
@@ -332,6 +340,8 @@ window.addEventListener('message', event => {
     snapshot.href = current.artifact; snapshot.hidden = false;
     if (current.viewer_config?.config_nonce) {
       lastAppliedConfigNonce = current.viewer_config.config_nonce;
+    } else if (!latestState?.viewer_config) {
+      lastAppliedConfigNonce = null;
     }
     restoreWarning = data.fallback ? ' — Previous mode unavailable; showing current model' : '';
     showStatus();
