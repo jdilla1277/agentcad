@@ -57,6 +57,11 @@ def prepare(root, revision, *, ensure_live_url=False):
     checked = store.read_checks(revision)
     geometry = (saved["candidate"] or {}).get("deliverables", {}).get("cad", [])
     token = enable(root)
+    if ensure_live_url:
+        try:
+            live.ensure_service()
+        except Exception:
+            pass
     if not geometry or not checked["receipt"]:
         return None
     receipt = checked["receipt"]
@@ -352,12 +357,29 @@ def artifact(root, item):
     return data
 
 
-def reference(root, revision, *, open_browser=False, pinned=False):
+def set_revision_viewer_config(root, revision, viewer_config):
+    """Persist or clear a ViewerConfig scoped strictly to one pinned revision."""
+    from agentcad.viewer_config import normalize_viewer_config
+
+    token = enable(root)
+    normalized = None if viewer_config is None else normalize_viewer_config(viewer_config)
+    with live.locked():
+        record = live.read_json(live.project_record(token), {"root": str(Path(root).resolve()), "versions": {}})
+        configs = record.setdefault("revision_viewer_configs", {})
+        if normalized is None:
+            configs.pop(revision, None)
+        else:
+            configs[revision] = normalized
+        atomic_write_json(live.project_record(token), record)
+    return normalized
+
+
+def reference(root, revision, *, open_browser=False, pinned=False, ensure_live=False):
     from agentcad.commands.view import _open_browser
 
     token = enable(root)
     record = live.read_json(live.project_record(token))
-    config = live.ensure_service() if open_browser else live.configuration()
+    config = live.ensure_service() if (open_browser or ensure_live) else live.configuration()
     url = (
         f"http://127.0.0.1:{config['port']}/projects/{token}/"
         if config.get("port")

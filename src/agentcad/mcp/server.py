@@ -19,6 +19,32 @@ from agentcad.cli import cli
 from agentcad.cloud import CloudError, cloud_call
 from agentcad.mcp import image_ui
 
+_CLOSED_LOCAL_TOOLS = frozenset({
+    "render",
+    "deliver_image",
+    "import_cad",
+    "inspect",
+    "run",
+    "run_status",
+    "promote",
+    "changes_list",
+    "changes_show",
+    "changes_compare",
+    "changes_restore",
+    "changes_repair",
+    "viewer",
+    "view",
+    "review_list",
+    "review_show",
+    "review_comment",
+    "review_reply",
+    "review_mark_addressed",
+    "review_resolve",
+    "review_reopen",
+    "feedback",
+})
+
+
 class AgentCADMCP(FastMCP):
     async def list_tools(self):
         tools = await super().list_tools()
@@ -33,7 +59,7 @@ class AgentCADMCP(FastMCP):
                     "Explicit per-call WIP opt-in. Must be true for retained changes, declared checks, stage, promote and authored-run retry/status; default false."
                 )
                 tool.description += "\nWIP change workflows require experimental_changes=true on every call; ordinary CAD calls default to false."
-            if tool.name.startswith("cloud_") or tool.name in {"render", "deliver_image", "import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
+            if tool.name.startswith("cloud_") or tool.name in _CLOSED_LOCAL_TOOLS:
                 tool.inputSchema["additionalProperties"] = False
         return tools
 
@@ -46,7 +72,7 @@ class AgentCADMCP(FastMCP):
             raise ValueError(f"Invalid {name} arguments: experimental_changes must be a boolean.")
         # FastMCP otherwise drops unknown arguments before calling a tool.
         # Closed tool contracts must reject unsupported options before work.
-        if name.startswith("cloud_") or name in {"render", "deliver_image", "import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
+        if name.startswith("cloud_") or name in _CLOSED_LOCAL_TOOLS:
             import jsonschema
 
             tool = self._tool_manager.get_tool(name)
@@ -365,6 +391,11 @@ def _format_result(
 
 def _build_args(args: list[str], build_dir: str | None) -> list[str]:
     return [*args, "--build-dir", build_dir] if build_dir is not None else args
+
+
+def _review_args(subargs: list[str], build_dir: str | None) -> list[str]:
+    prefix = ["review", "--build-dir", build_dir] if build_dir is not None else ["review"]
+    return [*prefix, *subargs]
 
 
 def _experimental(args, experimental_changes):
@@ -1439,10 +1470,33 @@ def diff(ref1: str, ref2: str, cwd: str, build_dir: str | None = None) -> dict:
 
 
 @mcp.tool()
-def viewer(cwd: str, action: Literal["open", "status", "stop"] = "open",
-           build_dir: str | None = None, experimental_changes: bool = False,
-           revision: str | None = None) -> dict:
-    """Open/follow a project, read viewer state, or stop the local service.
+def viewer(
+    cwd: str,
+    action: Literal["open", "status", "stop", "configure"] = "open",
+    build_dir: str | None = None,
+    experimental_changes: bool = False,
+    revision: str | None = None,
+    config: dict[str, Any] | None = None,
+    reset_config: bool = False,
+    open_browser: bool = True,
+) -> dict:
+    """Open, configure, read status for, or stop the canonical local project viewer.
+
+    Use action='configure' (or pass config to action='open') to steer the
+    active live viewer tab in place without spawning a separate viewer. Each
+    configure call replaces the active viewer_config (use reset_config=True to
+    clear it).
+
+    ViewerConfig keys:
+      mode: 'single-a'|'single-b'|'side-by-side'|'overlay'|'agent-view'|'parts'|'spec'
+      camera: {'preset': 'iso'|'top'|'bottom'|'front'|'back'|'left'|'right'|'lower_iso'}
+              or {'position': [x, y, z], 'target': [x, y, z]} (CAD mm)
+      parts: {'selected', 'focus', 'isolated': [...], 'hidden': [...],
+              'focus_group', 'isolated_groups': [...], 'hidden_groups': [...],
+              'ghost_rest': bool}
+      section: {'enabled': bool, 'axis': 'x'|'y'|'z', 'offset_mm': float, 'flip': bool}
+      panels: {'spec_open': bool, 'comments_open': bool}
+      handoff: {'label': str, 'note': str, 'selected_entity_ids': [...]}
 
     Experimental projects require experimental_changes=true to open. They
     follow working geometry, distinguish accepted delivery, and label older
@@ -1455,30 +1509,196 @@ def viewer(cwd: str, action: Literal["open", "status", "stop"] = "open",
     args = _experimental(["viewer", action], experimental_changes)
     if revision is not None:
         args.extend(["--revision", revision])
+    if config is not None:
+        args.extend(["--config-json", json.dumps(config)])
+    if reset_config:
+        args.append("--reset-config")
+    if not open_browser:
+        args.append("--no-open")
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
 @mcp.tool()
-def view(file: str, cwd: str, build_dir: str | None = None, validation: bool = False,
-         experimental_changes: bool = False) -> dict:
-    """Open a GLB, STEP, or retained revision in the canonical live viewer.
+def view(
+    file: str,
+    cwd: str,
+    file_b: str | None = None,
+    overlay: bool = False,
+    measure: bool = False,
+    spec_file: str | None = None,
+    validation: bool = False,
+    config: dict[str, Any] | None = None,
+    open_browser: bool = True,
+    build_dir: str | None = None,
+    experimental_changes: bool = False,
+) -> dict:
+    """Open a GLB, STEP, comparison pair, or retained revision in the canonical live viewer.
 
     Routes through the local loopback HTTP viewer service with persistent
     review comments enabled (auto-initializing the project if needed). Share
     the returned canonical url / project_viewer.url with the human; snapshot_url
-    is an offline read-only fallback.
+    is an offline read-only fallback. Pass config (ViewerConfig: mode, camera,
+    parts {selected, focus, isolated, hidden, focus_group, isolated_groups,
+    hidden_groups, ghost_rest}, section, panels {spec_open, comments_open},
+    handoff {label, note, selected_entity_ids}) to configure the initial view.
 
     Args:
         file: GLB/STEP path, or retained revision ID to review its diagnostic
-            geometry and check receipt without changing current. Its response
-            includes the canonical live HTTP url (pinned to that view/revision),
-            viewer_capabilities, and an offline snapshot path.
+            geometry and check receipt without changing current.
+        file_b: Optional second GLB/STEP file to open in side-by-side or overlay diff mode.
+        overlay: With file_b, open in tinted overlay comparison mode.
+        measure: Embed measurement review data in Spec check mode.
+        spec_file: Optional JSON spec file to run check-spec in Spec check mode.
         validation: Show failure markers and conditional repair guidance for a STEP file.
+        config: Optional declarative ViewerConfig object (same schema as viewer).
+        open_browser: Whether to open/reuse a browser window (default True).
         cwd: Source project directory (or a subdirectory).
         build_dir: Optional artifact/history root, relative to the project root.
             Overrides agentcad.toml for this call only. Use returned artifact paths.
     """
     args = _experimental(["view", file], experimental_changes)
+    if file_b is not None:
+        args.append(file_b)
+    if overlay:
+        args.append("--overlay")
+    if measure:
+        args.append("--measure")
+    if spec_file is not None:
+        args.extend(["--spec", spec_file])
     if validation:
         args.append("--validation")
+    if config is not None:
+        args.extend(["--config-json", json.dumps(config)])
+    if not open_browser:
+        args.append("--no-open")
     return _invoke(_build_args(args, build_dir), cwd=cwd)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+def review_list(
+    cwd: str,
+    status: Literal["draft", "open", "addressed", "resolved"] | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """List spatial review comments saved in the project's canonical live viewer.
+
+    Returns sent comments (open, addressed, resolved) by default; pass
+    status='draft' explicitly to inspect unsent browser drafts.
+    """
+    subargs = ["list"]
+    if status is not None:
+        subargs.extend(["--status", status])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+def review_show(
+    comment_id: str,
+    cwd: str,
+    build_dir: str | None = None,
+) -> dict:
+    """Show full details, anchor coordinates, provenance, and replies for one review comment."""
+    return _invoke(_review_args(["show", comment_id], build_dir), cwd=cwd)
+
+
+@mcp.tool()
+def review_comment(
+    message: str,
+    part_id: str,
+    cwd: str,
+    scope: Literal["current", "previous", "both"] = "current",
+    version: str = "current",
+    point_mm: str | list[float] | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Create a new agent-authored spatial review comment pinned to a named part.
+
+    point_mm optionally pins an exact CAD-space point in mm, either as a
+    [x, y, z] list of three finite numbers or a comma-separated "X,Y,Z" string.
+    """
+    subargs = [
+        "comment",
+        "--message",
+        message,
+        "--part",
+        part_id,
+        "--scope",
+        scope,
+        "--version",
+        version,
+    ]
+    if point_mm is not None:
+        if isinstance(point_mm, list):
+            if len(point_mm) != 3 or any(type(v) is bool or not isinstance(v, (int, float)) for v in point_mm):
+                return {
+                    "command": "review",
+                    "status": "error",
+                    "message": "point_mm must be a [x, y, z] list of 3 finite numbers or an 'X,Y,Z' string.",
+                    "_exit_code": 1,
+                }
+            point_str = ",".join(str(v) for v in point_mm)
+        else:
+            point_str = point_mm
+        subargs.append(f"--point-mm={point_str}")
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool()
+def review_reply(
+    comment_id: str,
+    message: str,
+    cwd: str,
+    version: str | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Reply to an existing review comment thread as the agent."""
+    subargs = ["reply", comment_id, "--message", message]
+    if version is not None:
+        subargs.extend(["--version", version])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool()
+def review_mark_addressed(
+    comment_id: str,
+    version: str,
+    cwd: str,
+    message: str | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Mark an open human review comment addressed by a saved version or retained revision ID."""
+    subargs = ["mark-addressed", comment_id, "--version", version]
+    if message is not None:
+        subargs.extend(["--message", message])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool()
+def review_resolve(
+    comment_id: str,
+    cwd: str,
+    message: str | None = None,
+    version: str | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Resolve an open or addressed review comment thread as the agent."""
+    subargs = ["resolve", comment_id]
+    if message is not None:
+        subargs.extend(["--message", message])
+    if version is not None:
+        subargs.extend(["--version", version])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool()
+def review_reopen(
+    comment_id: str,
+    cwd: str,
+    message: str | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Reopen a resolved review comment thread as the agent."""
+    subargs = ["reopen", comment_id]
+    if message is not None:
+        subargs.extend(["--message", message])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)

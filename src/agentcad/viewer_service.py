@@ -149,6 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(200, {
                         "latest": view_item,
                         "pinned_view": view_item,
+                        "viewer_config": view_item.get("viewer_config"),
                         "latest_build": record.get("latest"),
                         "attempt": record.get("attempt"),
                     })
@@ -178,6 +179,7 @@ class Handler(BaseHTTPRequestHandler):
                 latest_item = record.get("active") or record.get("latest") or record.get("last_view")
                 result = {
                     "latest": latest_item,
+                    "viewer_config": record.get("viewer_config"),
                     "latest_build": record.get("latest"),
                     "attempt": record.get("attempt"),
                 }
@@ -187,6 +189,8 @@ class Handler(BaseHTTPRequestHandler):
                         self.reply(400, {"error": "Use an exact retained revision ID for a pin"})
                         return
                     result.update(state(record["root"], record, revision))
+                    if revision is not None:
+                        result["viewer_config"] = (record.get("revision_viewer_configs") or {}).get(revision)
                 self.reply(200, result)
             elif record.get("working_snapshots") and re.fullmatch(r"evidence/r_[a-f0-9]{32}\.json", route):
                 from agentcad.working_viewer import evidence

@@ -3035,7 +3035,11 @@ def _run_impl(
                 except Exception:
                     prev_glb_path = None
 
-    from agentcad.canonical_viewer import build_viewer_context, viewer_capabilities
+    from agentcad.canonical_viewer import (
+        build_viewer_context,
+        viewer_capabilities,
+        viewer_handoff_context,
+    )
 
     lifecycle.meta["viewer_context"] = build_viewer_context(
         root=get_project().build_root,
@@ -3226,6 +3230,11 @@ def _run_impl(
             has_b=bool(prev_glb_path),
             has_parts=bool(parts_output or part_changes),
             has_agent_view=bool(preview_meta or diff_meta),
+        )
+        output_json["context"] = viewer_handoff_context(
+            get_project(),
+            version=version_num,
+            label=label,
         )
     _timings["total_ms"] = round((time.perf_counter() - _t_total_start) * 1000)
     output_json["timings"] = _timings
