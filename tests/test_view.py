@@ -52,7 +52,7 @@ def test_view_glb_opens_browser(runner, isolated_dir, monkeypatch):
     result = runner.invoke(cli, ["view", str(glb_path)])
     assert result.exit_code == 0
     assert len(opened_urls) == 1
-    assert opened_urls[0].startswith("file://")
+    assert opened_urls[0].startswith("http://127.0.0.1:")
 
 
 def test_view_glb_returns_json(runner, isolated_dir, monkeypatch):
@@ -110,7 +110,8 @@ def test_view_relative_path(runner, isolated_dir, monkeypatch):
     assert result.exit_code == 0
     parsed = json.loads(result.stdout)
     assert parsed["status"] == "success"
-    assert opened_urls[0].startswith("file://")
+    assert opened_urls[0].startswith("http://127.0.0.1:")
+    assert parsed["snapshot_url"].startswith("file://")
 
 
 # --- M58: Visual diff view (two-file mode) ---
