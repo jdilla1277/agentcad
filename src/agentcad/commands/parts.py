@@ -299,6 +299,13 @@ def show_part(ref, part_id):
     help="Initial camera preset for the part review handoff.",
 )
 @click.option("--comments-open/--comments-closed", default=None, help="Open or close the comments panel.")
+@click.option(
+    "--section",
+    "section_spec",
+    default=None,
+    help="Initial cutaway plane: X|Y|Z[=OFFSET_MM] (default midpoint), '-x=5' to flip, or 'off'.",
+)
+@click.option("--section-flip/--no-section-flip", default=None, help="Flip the kept side of the interactive section plane.")
 @click.option("--config-json", default=None, help="Optional declarative ViewerConfig JSON overrides.")
 @click.option("--open/--no-open", "open_browser", default=True, help="Open the generated viewer in a browser.")
 def view_parts(
@@ -314,6 +321,8 @@ def view_parts(
     note,
     camera_preset,
     comments_open,
+    section_spec,
+    section_flip,
     config_json,
     open_browser,
 ):
@@ -438,6 +447,8 @@ def view_parts(
             focus_group_id=focus_group_id,
             ghost_rest=ghost_rest,
             comments_open=comments_open,
+            section_spec=section_spec,
+            section_flip=section_flip,
             label=review_label,
             note=note,
         )

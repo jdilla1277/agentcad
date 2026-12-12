@@ -92,6 +92,13 @@ def _active_viewer_metadata(layout, root):
 @click.option("--ghost-rest/--no-ghost-rest", default=None, help="Make non-selected parts transparent.")
 @click.option("--comments-open/--comments-closed", default=None, help="Open or close the comments panel.")
 @click.option("--spec-open/--spec-closed", default=None, help="Open or close the spec/validation panel.")
+@click.option(
+    "--section",
+    "section_spec",
+    default=None,
+    help="Interactive cutaway plane: X|Y|Z[=OFFSET_MM] (default midpoint), '-x=5' to flip, or 'off' to disable.",
+)
+@click.option("--section-flip/--no-section-flip", default=None, help="Flip the kept side of the interactive section plane.")
 @click.option("--label", "handoff_label", default=None, help="Short handoff banner label.")
 @click.option("--note", "handoff_note", default=None, help="Human-facing handoff note.")
 @click.option("--entity-id", "entity_ids", multiple=True, help="Selected geometry entity ID to display in handoff context.")
@@ -113,6 +120,8 @@ def viewer(
     ghost_rest,
     comments_open,
     spec_open,
+    section_spec,
+    section_flip,
     handoff_label,
     handoff_note,
     entity_ids,
@@ -149,6 +158,8 @@ def viewer(
             ghost_rest=ghost_rest,
             comments_open=comments_open,
             spec_open=spec_open,
+            section_spec=section_spec,
+            section_flip=section_flip,
             label=handoff_label,
             note=handoff_note,
             entity_ids=entity_ids,

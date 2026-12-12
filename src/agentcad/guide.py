@@ -85,6 +85,15 @@ IDs to retrieve specific surfaces and edges before editing the saved baseline.
 - Use `agentcad render FILE --view top,front,right,iso` when orientation or a
   feature location is unclear. In a project, `agentcad context` reports the
   runtime, build root, current version, and recovery state.
+- **Hollow / internal cavity questions ("it doesn't look empty"):** Never
+  reassure from source-script intent alone, and never modify a valid design just
+  to make a preview look hollow. Inspect the exact displayed project/revision's
+  saved STEP geometry with `agentcad inspect FILE --cavity` (measured shell
+  count, underside closure, headroom, and wall thicknesses) plus B-rep cutaway
+  and underside renders (`agentcad render FILE --view iso,bottom,lower_iso --section x`)
+  and/or slice the live canonical viewer (`agentcad viewer configure --section x --camera lower_iso`).
+  Keep saved-geometry measurements distinct from estimates, and state clearly
+  what remains unverified if tools cannot establish a claim.
 
 Inspection is complete when you can describe the relevant geometry, its
 orientation and units, and any uncertainty that affects the requested result.
@@ -561,9 +570,9 @@ sharing choice after restarting.
 
 | Command | Purpose |
 |---------|---------|
-| `agentcad inspect STEP` | Bounded topology, orientation, IDs, risk, and validation evidence |
+| `agentcad inspect STEP [--cavity]` | Bounded topology, orientation, IDs, cavity/hollowness evidence, risk, and validation |
 | `agentcad measure STEP` | Overall dimensions and feature sizes |
-| `agentcad render STEP --view SPEC` | Render orientation and feature evidence |
+| `agentcad render STEP --view SPEC [--section AXIS[=MM]]` | Render orientation, underside (`bottom,lower_iso`), and B-rep cutaway evidence |
 | `agentcad parts list REF` | List captured parts and stable part identities |
 | `agentcad parts show REF ID` | Isolate one versioned part |
 

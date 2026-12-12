@@ -86,6 +86,7 @@ jobs:
             tests/test_render.py::test_render_shape_produces_png \
             tests/test_render_cmd.py::test_render_defaults_to_800_by_600 \
             tests/test_render_cmd.py::test_render_unavailable_returns_actionable_json \
+            tests/test_section_cavity.py \
             tests_b3d/test_daemon_request_isolation.py tests_b3d/test_workspace_image_delivery.py -q
 
   python310:
@@ -202,7 +203,7 @@ jobs:
         # Copied CLI recovery actions include real PNG rendering.
         run: |
           xvfb-run -a -s "-screen 0 1280x1024x24 +extension GLX" \
-            env LIBGL_ALWAYS_SOFTWARE=1 pytest tests/test_delivery_readiness.py tests/test_spec_evidence.py tests/test_validation_contract.py tests/test_feedback.py tests/test_feedback_reports.py tests/test_feedback_sharing.py tests/test_feedback_viewer.py tests/test_build_root_recovery.py tests/test_cli_input_recovery.py tests/test_session_logging_integration.py tests/test_text_encoding.py tests/test_help_consistency.py tests/test_package_positioning.py tests/test_docs.py tests/test_help.py tests/test_public_surface.py tests/test_canonical_viewer.py tests/test_viewer_config.py -q
+            env LIBGL_ALWAYS_SOFTWARE=1 pytest tests/test_delivery_readiness.py tests/test_spec_evidence.py tests/test_validation_contract.py tests/test_feedback.py tests/test_feedback_reports.py tests/test_feedback_sharing.py tests/test_feedback_viewer.py tests/test_build_root_recovery.py tests/test_cli_input_recovery.py tests/test_session_logging_integration.py tests/test_text_encoding.py tests/test_help_consistency.py tests/test_package_positioning.py tests/test_docs.py tests/test_help.py tests/test_public_surface.py tests/test_canonical_viewer.py tests/test_viewer_config.py tests/test_section_cavity.py -q
 
       - name: Run the PCB enclosure recipe tests
         run: python -m pytest recipes/pcb_enclosure -q
@@ -270,5 +271,5 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1280x1024x24 +extension GLX" \
             env LIBGL_ALWAYS_SOFTWARE=1 pytest \
-            tests/test_viewer_browser.py tests/test_viewer_regressions_browser.py tests/test_live_viewer_browser.py tests/test_working_viewer_browser.py tests/test_live_review_browser.py tests/test_canonical_viewer_browser.py tests/test_viewer_ux_browser.py tests/test_feedback_viewer.py \
+            tests/test_viewer_browser.py tests/test_viewer_regressions_browser.py tests/test_live_viewer_browser.py tests/test_working_viewer_browser.py tests/test_live_review_browser.py tests/test_canonical_viewer_browser.py tests/test_viewer_ux_browser.py tests/test_section_viewer_browser.py tests/test_feedback_viewer.py \
             tests/test_validation_guidance.py tests/test_mcp_image_ui_browser.py -q -k 'not webkit'

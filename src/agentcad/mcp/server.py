@@ -892,16 +892,23 @@ def render(
     no_fit: bool = False,
     build_dir: str | None = None,
     highlight: str | None = None,
+    section: str | None = None,
+    section_flip: bool = False,
     delivery_dir: str | None = None,
 ) -> dict:
-    """Render PNG views of an existing STEP file.
+    """Render PNG views (including OCCT B-rep cutaway sections and underside views) of an existing STEP file.
 
     MCP Apps-capable clients receive a viewer for the saved views automatically.
     Use the attached viewer for the human; do not fabricate Markdown image URLs.
 
+    When a user questions whether a part is hollow or open, pass section (e.g.
+    section='x' or section='x=0') with view='iso,bottom,lower_iso' to produce
+    physically exact B-rep cutaway PNGs with highlighted cut caps plus saved-
+    geometry cavity_evidence without altering the saved STEP model.
+
     Args:
         step_file: Path to the STEP file.
-        view: View spec (front,right,iso,all or custom angle az:el).
+        view: View spec (front,back,left,right,top,bottom,iso,lower_iso,all or custom angle az:el).
         cwd: Source project directory (or a subdirectory).
         build_dir: Optional artifact/history root, relative to the project root.
             Overrides agentcad.toml for this call only. Use returned artifact paths.
@@ -910,6 +917,9 @@ def render(
         focus: Camera focus point as x,y,z.
         no_fit: Skip FitAll (requires focus).
         highlight: Use "validation" to mark failing edges/vertices in red and return the report.
+        section: Optional B-rep cutaway plane spec X|Y|Z[=OFFSET_MM] (defaults to
+            bounding-box midpoint; leading '-' flips the kept half-space, e.g. 'x', 'x=0', '-y=10').
+        section_flip: Flip the kept half-space of section (keep coord >= offset instead of <= offset).
         delivery_dir: Optional existing absolute workspace supplied by the client
             for the current chat, shared with this local MCP process. Copies
             each finished PNG and returns both paths and hashes. The agent
@@ -921,6 +931,10 @@ def render(
     args = ["render", step_file, "--view", view]
     if highlight is not None:
         args.extend(["--highlight", highlight])
+    if section is not None:
+        args.extend(["--section", section])
+    if section_flip:
+        args.append("--section-flip")
     if zoom is not None:
         args.extend(["--zoom", str(zoom)])
     if name:
@@ -1033,6 +1047,7 @@ def inspect(
     cwd: str,
     ids: bool = False,
     summary: bool = False,
+    cavity: bool = False,
     limit: int | None = None,
     no_limit: bool = False,
     build_dir: str | None = None,
@@ -1091,6 +1106,9 @@ def inspect(
             Overrides agentcad.toml for this call only. Use returned artifact paths.
         ids: Include per-feature ID lists.
         summary: Include compact face/edge clusters.
+        cavity: Measure saved-geometry cavity/hollowness facts (internal void
+            shells, underside closure, center headroom, wall thicknesses) directly
+            from saved B-rep geometry without modifying the model.
         limit: Optional maximum records per ID list and IDs per summary cluster.
         no_limit: Return complete ID lists. Can be very large.
         entity_id: Retrieve one typed ID from an imported or run-generated baseline's geometry manifest,
@@ -1213,6 +1231,8 @@ def inspect(
         args.append("--ids")
     if summary:
         args.append("--summary")
+    if cavity:
+        args.append("--cavity")
     if limit is not None:
         args.extend(["--limit", str(limit)])
     if no_limit:
