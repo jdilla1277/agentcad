@@ -48,35 +48,70 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   canvas { display: block; }
   #canvas { position: fixed; top: 0; left: 0; }
   body.spec-open #canvas { right: 396px; }
+  #viewer-topbar {
+    position: fixed; top: 0; left: 0; width: var(--viewer-width, 100vw);
+    box-sizing: border-box; padding: 10px 12px 0;
+    display: flex; flex-wrap: wrap; align-items: flex-start;
+    gap: 8px 12px;
+    z-index: 30; pointer-events: none;
+  }
+  body.split-open #viewer-topbar { justify-content: flex-end; }
+  #viewer-topbar > * { pointer-events: auto; }
   #modes {
-    position: absolute; top: 10px; right: 10px;
+    position: static;
+    margin-left: auto;
+    flex: 0 1 auto; max-width: 100%;
     background: rgba(255,255,255,0.92);
     border-radius: 6px; overflow: hidden;
     box-shadow: 0 2px 8px rgba(0,0,0,0.12);
-    display: flex; user-select: none;
+    display: flex; flex-wrap: wrap; user-select: none;
   }
   #modes button {
     background: transparent; border: none; padding: 8px 12px;
     font-family: monospace; font-size: 12px; color: #333;
     cursor: pointer; border-right: 1px solid rgba(0,0,0,0.08);
+    white-space: nowrap;
   }
   #modes button:last-child { border-right: none; }
   #modes button:hover { background: rgba(0,0,0,0.05); }
   #modes button.active { background: #333; color: #fff; }
   #modes button.spec.active { background: #1b75bb; color: #fff; }
   #modes button.disabled { opacity: 0.25; cursor: not-allowed; }
-  body.spec-open #modes { right: 412px; }
   .label {
-    position: absolute; top: 10px; color: #333;
-    padding: 4px 10px; background: rgba(255,255,255,0.85);
+    color: #333;
+    padding: 4px 10px; background: rgba(255,255,255,0.88);
     border-radius: 4px; font-size: 12px; user-select: none;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    box-sizing: border-box;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  #label-left { left: 16px; }
-  #label-right { left: calc(var(--viewer-width, 100vw) / 2 + 16px); }
-  body.split-open .label {
-    top: 54px;
-    max-width: calc(var(--viewer-width, 100vw) / 2 - 32px);
+  #label-left {
+    flex: 0 1 auto; min-width: 0; max-width: 100%;
+    align-items: center; gap: 6px;
+  }
+  #label-left .label-text {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #label-left .label-copy-btn {
+    flex: 0 0 auto; border: 1px solid rgba(0,0,0,0.15); border-radius: 4px;
+    background: #fff; color: #334155; font: 10px monospace; padding: 2px 6px;
+    cursor: pointer; white-space: nowrap;
+  }
+  #label-left .label-copy-btn:hover { background: #eef2f6; }
+  #label-right {
+    position: fixed;
+    left: calc(var(--viewer-width, 100vw) / 2 + 12px);
+    top: calc(var(--topbar-height, 44px) + 10px);
+    max-width: calc(var(--viewer-width, 100vw) / 2 - 24px);
+    z-index: 22;
+  }
+  body.split-open #label-left {
+    position: fixed;
+    left: 16px;
+    top: calc(var(--topbar-height, 44px) + 10px);
+    max-width: calc(var(--viewer-width, 100vw) / 2 - 24px);
+    flex: none;
+    z-index: 22;
   }
   #divider {
     position: fixed; top: 0; bottom: 0; left: calc(var(--viewer-width, 100vw) / 2);
@@ -84,11 +119,12 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     pointer-events: none; display: none;
   }
   #overlay-controls {
-    position: absolute; top: 60px; left: 12px;
+    position: absolute; top: var(--controls-top, calc(var(--topbar-height, 48px) + 12px)); left: 12px;
+    max-width: calc(var(--viewer-width, 100vw) - 24px); box-sizing: border-box;
     background: rgba(255,255,255,0.92); padding: 10px 14px;
     border-radius: 6px; font-size: 12px; color: #333;
     box-shadow: 0 2px 8px rgba(0,0,0,0.1); user-select: none;
-    display: none;
+    display: none; z-index: 20;
   }
   #overlay-controls .row { margin: 4px 0; display: flex; align-items: center; gap: 8px; }
   #overlay-controls .swatch { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
@@ -96,7 +132,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #agent-view {
     position: fixed; top: 0; left: 0; right: 0; bottom: 0;
     background: #f5f5f5; overflow: auto;
-    padding: 60px 24px 24px; display: none;
+    padding: calc(var(--topbar-height, 48px) + 16px) 24px 24px; display: none;
     box-sizing: border-box;
   }
   #agent-view .panel { margin: 0 auto 24px; max-width: 1200px; background: #fff; border-radius: 8px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
@@ -117,7 +153,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #parts-view {
     position: fixed; top: 0; left: 0; right: 0; bottom: 0;
     background: #f5f5f5; overflow: auto;
-    padding: 60px 24px 24px; display: none;
+    padding: calc(var(--topbar-height, 48px) + 16px) 24px 24px; display: none;
     box-sizing: border-box;
   }
   #parts-view .panel { margin: 0 auto; max-width: 720px; background: #fff; border-radius: 8px; padding: 20px 24px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
@@ -149,8 +185,9 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #parts-view .change-kind { color: #667085; text-transform: uppercase; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
   #parts-view .change-items { color: #222; }
   #part-controls {
-    position: absolute; top: 60px; left: 12px; z-index: 20;
-    width: 340px; max-height: calc(100vh - 126px); overflow: auto;
+    position: absolute; top: var(--controls-top, calc(var(--topbar-height, 48px) + 12px)); left: 12px; z-index: 20;
+    width: 340px; max-width: calc(var(--viewer-width, 100vw) - 24px); box-sizing: border-box;
+    max-height: calc(100vh - var(--controls-top, calc(var(--topbar-height, 48px) + 12px)) - var(--bottom-reserved, 80px)); overflow: auto;
     background: rgba(255,255,255,0.94); border: 1px solid rgba(0,0,0,0.10);
     border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,0.12);
     color: #1f2933; display: none; user-select: none;
@@ -196,14 +233,26 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #part-controls .row-actions { display: flex; gap: 4px; }
   #part-controls .foot { padding: 0 12px 10px; color: #667085; font-size: 10px; line-height: 1.35; }
   #spec-panel {
-    position: fixed; top: 0; right: 0; bottom: 0; width: 396px;
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(396px, 46vw);
     background: #fff; border-left: 1px solid #d9dee7;
     display: none; grid-template-rows: auto minmax(0, 1fr);
     box-sizing: border-box; z-index: 25; color: #1d2430;
   }
+  @media (max-width: 960px) {
+    #spec-panel { width: min(360px, 38vw); }
+    #comments-panel { width: min(320px, 36vw); }
+  }
   body.spec-open #spec-panel { display: grid; }
   #spec-panel .head { padding: 14px 16px; border-bottom: 1px solid #d9dee7; background: #fbfcfd; }
   #spec-panel .verdict { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  #close-spec-btn {
+    margin-left: auto; flex: 0 0 auto;
+    border: 1px solid #cfd5de; border-radius: 6px;
+    background: #fff; color: #27313f;
+    padding: 5px 10px; font: 11px monospace; cursor: pointer;
+    white-space: nowrap;
+  }
+  #close-spec-btn:hover { background: #eef2f6; }
   #spec-panel .pill {
     display: inline-grid; place-items: center; padding: 4px 12px;
     border-radius: 999px; font-size: 12px; font-weight: 800;
@@ -273,16 +322,15 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #canvas.pan-mode { cursor: grab; }
   #canvas.pan-mode:active { cursor: grabbing; }
   #pause-btn {
-    position: absolute; bottom: 16px; right: 16px;
+    position: absolute; bottom: 16px; right: calc(100vw - var(--viewer-width, 100vw) + 16px);
     width: 32px; height: 32px; border: none; border-radius: 50%;
     background: rgba(0,0,0,0.4); color: #fff;
     font-size: 14px; line-height: 32px; text-align: center;
     cursor: pointer; user-select: none;
   }
   #pause-btn:hover { background: rgba(0,0,0,0.6); }
-  body.spec-open #pause-btn { right: 412px; }
   #export-gif-btn {
-    position: absolute; bottom: 16px; right: 56px;
+    position: absolute; bottom: 16px; right: calc(100vw - var(--viewer-width, 100vw) + 56px);
     height: 32px; padding: 0 12px; border: none; border-radius: 16px;
     background: rgba(0,0,0,0.4); color: #fff;
     font-family: monospace; font-size: 12px;
@@ -290,19 +338,69 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   }
   #export-gif-btn:hover { background: rgba(0,0,0,0.6); }
   #export-gif-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-  body.spec-open #export-gif-btn { right: 452px; }
   #export-progress {
-    position: absolute; bottom: 56px; right: 16px;
+    position: absolute; bottom: 56px; right: calc(100vw - var(--viewer-width, 100vw) + 16px);
     background: rgba(0,0,0,0.7); color: #fff;
     font-family: monospace; font-size: 11px;
     padding: 6px 10px; border-radius: 4px; user-select: none;
   }
   #viewer-tools #comment-toggle-btn.active { background: #1b75bb; border-color: #1b75bb; color: #fff; }
+  #viewer-tools #section-btn[aria-pressed="true"] { background: #d97706; border-color: #b45309; color: #fff; }
   #comment-toggle-btn[disabled] { opacity: .5; cursor: not-allowed; }
-  #offline-snapshot-banner {
+  #section-controls {
+    display: none; flex-direction: column; gap: 8px;
+    width: 292px; max-width: calc(var(--viewer-width, 100vw) - 32px); box-sizing: border-box;
+    padding: 10px 12px; border: 1px solid rgba(180,83,9,0.28); border-radius: 7px;
+    background: rgba(255,255,255,0.96); color: #1f2933;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.14); font: 11px monospace; user-select: none;
+  }
+  #section-controls.open { display: flex; }
+  #section-controls .sec-head {
+    display: flex; align-items: center; gap: 6px;
+  }
+  #section-controls .sec-head strong { font-size: 11px; color: #9a3412; text-transform: uppercase; letter-spacing: .03em; }
+  #section-controls #section-kept-label { color: #667085; font-size: 10px; margin-left: auto; white-space: nowrap; }
+  #section-controls .sec-row { display: flex; align-items: center; gap: 8px; }
+  #section-controls .sec-axes { display: inline-flex; border: 1px solid rgba(0,0,0,0.14); border-radius: 5px; overflow: hidden; }
+  #section-controls .sec-axes button {
+    border: none; border-right: 1px solid rgba(0,0,0,0.10); border-radius: 0;
+    background: #fff; color: #27313f; padding: 4px 10px; font: 11px monospace; cursor: pointer;
+  }
+  #section-controls .sec-axes button:last-child { border-right: none; }
+  #section-controls .sec-axes button.active { background: #27313f; color: #fff; font-weight: 700; }
+  #section-controls button {
+    border: 1px solid rgba(0,0,0,0.16); border-radius: 5px; background: #fff; color: #27313f;
+    padding: 4px 8px; font: 11px monospace; cursor: pointer; white-space: nowrap;
+  }
+  #section-controls button:hover { background: #f2f5f8; }
+  #section-controls #section-flip-btn[aria-pressed="true"] { background: #27313f; border-color: #27313f; color: #fff; }
+  #section-controls input[type=range] { flex: 1 1 auto; min-width: 0; accent-color: #d97706; }
+  #section-controls #section-offset-value { min-width: 64px; text-align: right; font-weight: 700; color: #1f2933; }
+  #viewer-banners {
     position: absolute; bottom: 80px; left: 16px; z-index: 36;
+    display: flex; flex-direction: column; gap: 6px; align-items: flex-start;
+    max-width: min(540px, calc(var(--viewer-width, 100vw) - 32px));
+    pointer-events: none;
+  }
+  #viewer-banners > * { pointer-events: auto; }
+  #agent-handoff-banner {
+    display: none; align-items: flex-start; gap: 10px;
+    padding: 8px 12px; border: 1px solid #1b75bb; border-radius: 6px;
+    background: rgba(240,247,255,0.96); color: #16324f;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.12); font: 11px monospace;
+  }
+  #agent-handoff-banner.visible { display: flex; }
+  #agent-handoff-banner .body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  #agent-handoff-banner .ids { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  #agent-handoff-banner .id-pill {
+    padding: 1px 5px; border-radius: 4px; background: rgba(27,117,187,0.12); color: #155c93;
+  }
+  #agent-handoff-banner button {
+    border: 1px solid rgba(27,117,187,0.3); border-radius: 4px; background: #fff;
+    color: #16324f; cursor: pointer; font: 11px monospace; padding: 2px 6px;
+  }
+  #offline-snapshot-banner {
     display: none; align-items: center; flex-wrap: wrap; gap: 8px;
-    max-width: min(520px, calc(var(--viewer-width, 100vw) - 32px));
     padding: 8px 12px; border: 1px solid #d4a72c; border-radius: 6px;
     background: rgba(255,250,235,0.96); color: #5c4308;
     box-shadow: 0 2px 10px rgba(0,0,0,0.12); font: 11px monospace;
@@ -322,17 +420,39 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     outline-offset: -4px;
   }
   #comment-placement-hud {
-    position: fixed; top: 14px; left: 50%; z-index: 44;
-    display: none; transform: translateX(-50%); align-items: center; gap: 10px;
-    max-width: calc(100vw - 420px); padding: 10px 14px; border-radius: 8px;
+    position: fixed; top: var(--hud-top, calc(var(--topbar-height, 48px) + 10px));
+    left: calc(var(--viewer-width, 100vw) / 2); z-index: 44;
+    display: none; transform: translateX(-50%); align-items: center; flex-wrap: wrap;
+    justify-content: center; gap: 8px 10px;
+    max-width: calc(var(--viewer-width, 100vw) - 24px); padding: 9px 14px; border-radius: 8px;
     background: #172b3d; color: #fff; box-shadow: 0 5px 18px rgba(0,0,0,.28);
-    font: 12px monospace; pointer-events: none;
+    font: 12px monospace; pointer-events: auto; box-sizing: border-box;
   }
   body.placing-comment #comment-placement-hud { display: flex; }
   #comment-placement-hud strong { color: #78c8ff; text-transform: uppercase; }
   #comment-placement-hud kbd {
     padding: 2px 5px; border: 1px solid rgba(255,255,255,.4); border-radius: 4px;
     background: rgba(255,255,255,.1); color: #fff; font: 10px monospace;
+  }
+  #overlay-pin-target {
+    display: none; align-items: center; gap: 5px;
+    padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,0.08);
+  }
+  #overlay-pin-target .target-label { color: #cbd5e1; font-size: 11px; }
+  #overlay-pin-target button {
+    border: 1px solid rgba(255,255,255,0.28); border-radius: 4px;
+    background: rgba(255,255,255,0.08); color: #fff;
+    padding: 3px 8px; font: 11px monospace; cursor: pointer;
+  }
+  #overlay-pin-target button.active { background: #1b75bb; border-color: #78c8ff; font-weight: 700; }
+  #overlay-pin-target button:disabled { opacity: 0.35; cursor: not-allowed; }
+  #comment-target-preview[data-target-role="a"] {
+    background: rgba(76,175,80,.3);
+    box-shadow: 0 0 0 3px #4caf50, 0 3px 12px rgba(0,0,0,.35);
+  }
+  #comment-target-preview[data-target-role="b"] {
+    background: rgba(229,57,53,.28);
+    box-shadow: 0 0 0 3px #e53935, 0 3px 12px rgba(0,0,0,.35);
   }
   #comment-target-preview {
     position: fixed; z-index: 43; display: none; width: 28px; height: 28px;
@@ -366,7 +486,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   .comment-pin.draft { background: #b54708; border-style: dashed; }
   body.placing-comment .comment-pin { pointer-events: none; opacity: .35; }
   #comments-panel {
-    position: fixed; top: 0; right: 0; bottom: 0; z-index: 45; width: 360px;
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 45; width: min(360px, 44vw);
     display: none; grid-template-rows: auto auto minmax(0,1fr) auto;
     box-sizing: border-box; background: #fff; border-left: 1px solid #d9dee7;
     box-shadow: -4px 0 18px rgba(0,0,0,.10); color: #1d2430;
@@ -450,7 +570,21 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
 <body>
 <canvas id="canvas"></canvas>
 <div id="divider"></div>
-<div class="label" id="label-left" style="display:none;"></div>
+<header id="viewer-topbar">
+  <div class="label" id="label-left" style="display:none;">
+    <span class="label-text" id="label-left-text"></span>
+    <button type="button" class="label-copy-btn" id="label-left-copy" title="Copy full label" aria-label="Copy full label" style="display:none;">Copy</button>
+  </div>
+  <div id="modes" role="toolbar" aria-label="Viewer modes">
+    <button data-mode="single-a" id="btn-single-a">Previous</button>
+    <button data-mode="single-b" id="btn-single-b">Current</button>
+    <button data-mode="side-by-side" id="btn-side">Side-by-side</button>
+    <button data-mode="overlay" id="btn-overlay">Overlay</button>
+    <button data-mode="agent-view" id="btn-agent">Agent view</button>
+    <button data-mode="parts" id="btn-parts">Parts</button>
+    <button data-mode="spec" id="btn-spec" class="spec" aria-controls="spec-panel" aria-expanded="false" aria-pressed="false">Spec check</button>
+  </div>
+</header>
 <div class="label" id="label-right" style="display:none;"></div>
 <div id="overlay-controls">
   <div class="row">
@@ -530,6 +664,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     <div class="verdict">
       <span class="pill info" id="review-pill">review</span>
       <h1><span id="review-heading">Spec check</span><small id="review-subtitle">measurement review</small></h1>
+      <button id="close-spec-btn" type="button" title="Close Spec check (Esc)" aria-label="Close Spec check">Close ×</button>
     </div>
     <div class="stats">
       <div class="stat"><span>Features</span><strong id="review-features">—</strong></div>
@@ -552,30 +687,61 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     </section>
   </div>
 </aside>
-<div id="modes">
-  <button data-mode="single-a" id="btn-single-a">A</button>
-  <button data-mode="single-b" id="btn-single-b">B</button>
-  <button data-mode="side-by-side" id="btn-side">Side-by-side</button>
-  <button data-mode="overlay" id="btn-overlay">Overlay</button>
-  <button data-mode="agent-view" id="btn-agent">Agent view</button>
-  <button data-mode="parts" id="btn-parts">Parts</button>
-  <button data-mode="spec" id="btn-spec" class="spec">Spec check</button>
-</div>
 <div id="viewer-tools" role="toolbar" aria-label="Viewer controls">
   <button id="pan-btn" aria-pressed="false" title="Toggle drag to pan (or hold Shift while dragging)">Pan</button>
   <button id="fit-view-btn" title="Center and fit the visible model">Fit view</button>
+  <button id="section-btn" aria-pressed="false" aria-expanded="false" aria-controls="section-controls" title="Toggle interactive Section/Cutaway plane (X/Y/Z)">Section</button>
   <button id="comment-toggle-btn" aria-expanded="false" aria-controls="comments-panel" title="Open comments, then choose + New comment (or press C)">Comments</button>
 </div>
-<div id="offline-snapshot-banner" role="status" aria-live="polite">
-  <strong>Offline snapshot</strong>
-  <span id="offline-snapshot-text">Read-only file preview. Open the live viewer to leave persistent comments.</span>
-  <a id="offline-live-link" target="_blank" rel="noopener" style="display:none;">Open live viewer ↗</a>
+<div id="viewer-banners">
+  <div id="agent-handoff-banner" role="status" aria-live="polite">
+    <div class="body">
+      <strong id="agent-handoff-banner-label"></strong>
+      <span id="agent-handoff-banner-note"></span>
+      <div class="ids" id="agent-handoff-banner-ids"></div>
+    </div>
+    <button id="agent-handoff-dismiss-btn" type="button" title="Dismiss handoff note" aria-label="Dismiss handoff note">×</button>
+  </div>
+  <div id="offline-snapshot-banner" role="status" aria-live="polite">
+    <strong>Offline snapshot</strong>
+    <span id="offline-snapshot-text">Read-only file preview. Open the live viewer to leave persistent comments.</span>
+    <a id="offline-live-link" target="_blank" rel="noopener" style="display:none;">Open live viewer ↗</a>
+  </div>
+  <div id="section-controls" role="region" aria-label="Section cutaway controls">
+    <div class="sec-head">
+      <strong>Section</strong>
+      <span id="section-kept-label"></span>
+      <button id="section-reset-btn" type="button" title="Reset section plane to center">Reset</button>
+      <button id="section-close-btn" type="button" title="Turn off section cutaway" aria-label="Turn off section cutaway">Off</button>
+    </div>
+    <div class="sec-row">
+      <div class="sec-axes" role="group" aria-label="Section axis">
+        <button type="button" data-section-axis="x" class="active" aria-pressed="true">X</button>
+        <button type="button" data-section-axis="y" aria-pressed="false">Y</button>
+        <button type="button" data-section-axis="z" aria-pressed="false">Z</button>
+      </div>
+      <button id="section-flip-btn" type="button" aria-pressed="false" title="Flip kept half-space">Flip side</button>
+    </div>
+    <div class="sec-row">
+      <input type="range" id="section-offset" min="-50" max="50" step="0.1" value="0" aria-label="Section plane offset in mm">
+      <span id="section-offset-value">0.0 mm</span>
+    </div>
+  </div>
 </div>
 <div id="info">drag to orbit · Shift + drag to pan · scroll to zoom</div>
 <button id="pause-btn" title="Pause / play rotation">&#9646;&#9646;</button>
 <button id="export-gif-btn" title="Export current view as animated GIF">Export GIF</button>
 <div id="export-progress" style="display:none;">Encoding GIF… <span id="export-progress-pct">0%</span></div>
-<div id="comment-placement-hud"><strong>Place comment</strong><span>Click the surface you mean</span><kbd>Esc</kbd><span>cancel</span></div>
+<div id="comment-placement-hud">
+  <strong>Place comment</strong>
+  <span id="comment-placement-hint">Click the surface you mean</span>
+  <div id="overlay-pin-target" role="group" aria-label="Overlay pin target">
+    <span class="target-label">Pin target:</span>
+    <button type="button" data-overlay-target="a" id="overlay-target-a">Previous</button>
+    <button type="button" data-overlay-target="b" id="overlay-target-b">Current</button>
+  </div>
+  <kbd>Esc</kbd><span>cancel</span>
+</div>
 <div id="comment-target-preview"></div>
 <div id="comment-pins"></div>
 <aside id="comments-panel">
@@ -644,6 +810,8 @@ const GROUPS = __GROUPS_JSON__;
 const REVIEW = __REVIEW_JSON__;
 const PART_REVIEW = __PART_REVIEW_JSON__;
 const VIEWER_CONTEXT = __VIEWER_CONTEXT_JSON__;
+const VIEWER_CONFIG = __VIEWER_CONFIG_JSON__;
+let activeViewerConfig = VIEWER_CONFIG;
 const COMMENT_PARTS = [...new Map([...__COMMENT_PARTS_JSON__, ...PARTS].map(p => [p.id, p])).values()];
 
 const hasB = MODEL_B_URL.length > 0;
@@ -663,6 +831,8 @@ const commentPartObjectsByModel = new WeakMap();
 const partRows = new Map();
 const groupRows = new Map();
 let currentMode = null;
+let lastNonSpecMode = null;
+let overlayPinTarget = 'b';
 let viewerReady = false;
 let partState = {
   selected: (PART_REVIEW && (PART_REVIEW.selected || PART_REVIEW.focus)) || null,
@@ -671,10 +841,18 @@ let partState = {
   isolated: new Set((PART_REVIEW && PART_REVIEW.isolated) || []),
   ghostRest: Boolean(PART_REVIEW && PART_REVIEW.ghost_rest),
 };
+const sectionState = {
+  enabled: false,
+  axis: 'x',
+  offset_mm: 0,
+  flip: false,
+  offsetInitialized: false,
+};
 window.agentcadViewer = {
   debugState: viewerDebugState,
   captureState: captureLiveState,
   restoreState: restoreLiveState,
+  applyConfig: applyViewerConfig,
   lastState: null,
 };
 
@@ -702,6 +880,12 @@ function captureLiveState() {
       const el = document.getElementById(id);
       return {id, value:el.value, checked:el.checked};
     }),
+    section: {
+      enabled: sectionState.enabled,
+      axis: sectionState.axis,
+      offset_mm: sectionState.offset_mm,
+      flip: sectionState.flip,
+    },
   };
 }
 function restoreLiveState(state, { handoff = false } = {}) {
@@ -756,6 +940,9 @@ function restoreLiveState(state, { handoff = false } = {}) {
     el.dispatchEvent(new Event(item.id.startsWith('opacity') ? 'input' : 'change'));
   }
   setAutoRotate(Boolean(state.autoRotate));
+  if (state.section && typeof state.section === 'object') {
+    setSectionState(state.section);
+  }
   selectedCommentId = state.selectedCommentId || null;
   if (state.commentsOpen && !['parts', 'agent-view'].includes(currentMode)) setCommentPanel(true, { preserveCamera: true });
   renderReviewComments();
@@ -777,6 +964,25 @@ window.addEventListener('message', event => {
     const fallback = restoreLiveState(event.data.state, { handoff: Boolean(event.data.handoff) });
     renderFrame();
     tellProject('agentcad:restored', {fallback});
+  } else if (event.data?.type === 'agentcad:configure') {
+    const commentBusy = reviewBusy();
+    if (exportBtn.disabled || commentBusy) {
+      tellProject('agentcad:configured', {
+        applied: false,
+        busy: true,
+        busyReason: commentBusy ? 'Finish or save your comment to apply viewer update' : 'Waiting for GIF export',
+      });
+      return;
+    }
+    const isReset = Boolean(event.data.reset) || event.data.config === null;
+    const warnings = applyViewerConfig(event.data.config, { reset: isReset });
+    renderFrame();
+    tellProject('agentcad:configured', {
+      applied: true,
+      reset: isReset,
+      nonce: isReset ? null : (event.data.config?.config_nonce || null),
+      warnings,
+    });
   }
 });
 
@@ -789,7 +995,7 @@ function setupModeButtons() {
     b.title = reason;
   };
   if (!hasB) {
-    disable('btn-single-b', 'Open a second model to compare B.');
+    disable('btn-single-b', 'Open a second model to compare Previous and Current.');
     disable('btn-side', 'Open two models to use side-by-side comparison.');
     disable('btn-overlay', 'Open two models to use overlay comparison.');
   }
@@ -828,7 +1034,61 @@ function setupModeButtons() {
   document.getElementById('ov-label-b').textContent = LABEL_B;
 
   document.querySelectorAll('#modes button').forEach(b => {
-    b.addEventListener('click', () => { if (!b.disabled) setMode(b.dataset.mode); });
+    b.addEventListener('click', () => {
+      if (b.disabled) return;
+      if (b.dataset.mode === 'spec' && currentMode === 'spec') {
+        closeSpecPanel();
+        return;
+      }
+      setMode(b.dataset.mode);
+    });
+  });
+  document.getElementById('close-spec-btn')?.addEventListener('click', closeSpecPanel);
+  document.getElementById('label-left-copy')?.addEventListener('click', async event => {
+    event.stopPropagation();
+    const labelL = document.getElementById('label-left');
+    const text = labelL?.dataset.copyValue || labelL?.dataset.fullLabel || '';
+    if (!text) return;
+    const btn = event.currentTarget;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+      }
+      btn.textContent = 'Copied';
+      window.setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+    } catch (_) {
+      btn.textContent = 'Copy';
+    }
+  });
+  document.querySelectorAll('[data-overlay-target]').forEach(btn => {
+    btn.addEventListener('click', event => {
+      event.stopPropagation();
+      const role = btn.dataset.overlayTarget;
+      if (!overlayRoleVisible(role)) return;
+      overlayPinTarget = role;
+      commentHoverPoint = null;
+      syncOverlayPinTargetUI();
+      updateCommentTargetPreview();
+    });
+  });
+  window.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (commentPlacement || pendingCommentAnchor) {
+      cancelCommentPlacement();
+      return;
+    }
+    if (currentMode === 'spec' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+      closeSpecPanel();
+    }
   });
 }
 setupModeButtons();
@@ -1313,6 +1573,15 @@ function viewerDebugState() {
       };
     }),
     ghost_rest: partState.ghostRest,
+    section: {
+      enabled: sectionState.enabled,
+      axis: sectionState.axis,
+      offset_mm: sectionState.offset_mm,
+      flip: sectionState.flip,
+      bounds: viewerReady ? activeCadBounds() : null,
+    },
+    viewer_config: activeViewerConfig,
+    comments_open: document.getElementById('comments-panel').classList.contains('open'),
   };
 }
 
@@ -1410,9 +1679,83 @@ function modelForRole(role) {
   return role === 'b' ? reviewModelB : reviewModelA;
 }
 
+function overlayRoleVisible(role) {
+  if (!hasB) return false;
+  const model = role === 'b' ? overlayModelB : overlayModelA;
+  const checkbox = document.getElementById(role === 'b' ? 'visible-b' : 'visible-a');
+  const slider = document.getElementById(role === 'b' ? 'opacity-b' : 'opacity-a');
+  const opacity = slider ? Number(slider.value) : 70;
+  return Boolean(model && checkbox && checkbox.checked && opacity > 0);
+}
+
+function resolveOverlayPinTarget() {
+  const aVis = overlayRoleVisible('a');
+  const bVis = overlayRoleVisible('b');
+  if (!aVis && !bVis) return { role: null, aVis, bVis, reason: 'overlay_hidden' };
+  if (aVis && !bVis) {
+    overlayPinTarget = 'a';
+    return { role: 'a', aVis, bVis };
+  }
+  if (bVis && !aVis) {
+    overlayPinTarget = 'b';
+    return { role: 'b', aVis, bVis };
+  }
+  if (overlayPinTarget !== 'a' && overlayPinTarget !== 'b') overlayPinTarget = 'b';
+  return { role: overlayPinTarget, aVis, bVis };
+}
+
+function syncOverlayPinTargetUI() {
+  const group = document.getElementById('overlay-pin-target');
+  const hint = document.getElementById('comment-placement-hint');
+  if (!group || !hint) return;
+  if (currentMode !== 'overlay' || !hasB) {
+    group.style.display = 'none';
+    hint.textContent = 'Click the surface you mean';
+    updateTopbarMetrics();
+    return;
+  }
+  const resolved = resolveOverlayPinTarget();
+  group.style.display = 'inline-flex';
+  const btnA = document.getElementById('overlay-target-a');
+  const btnB = document.getElementById('overlay-target-b');
+  btnA.textContent = 'Previous';
+  btnA.title = `Previous · ${LABEL_A}`;
+  btnA.disabled = !resolved.aVis;
+  btnA.classList.toggle('active', resolved.role === 'a');
+  btnA.setAttribute('aria-pressed', String(resolved.role === 'a'));
+  btnB.textContent = 'Current';
+  btnB.title = `Current · ${LABEL_B}`;
+  btnB.disabled = !resolved.bVis;
+  btnB.classList.toggle('active', resolved.role === 'b');
+  btnB.setAttribute('aria-pressed', String(resolved.role === 'b'));
+  if (!resolved.role) {
+    hint.textContent = 'Show Previous or Current in Overlay controls to place a pin';
+    if (commentPlacement === 'surface') {
+      commentHoverPoint = null;
+      setCommentStatus('Show Previous or Current in Overlay controls to place a pin.');
+      updateCommentTargetPreview();
+    }
+  } else {
+    const label = resolved.role === 'b' ? `Current · ${LABEL_B}` : `Previous · ${LABEL_A}`;
+    hint.textContent = `Click ${resolved.role === 'b' ? 'Current' : 'Previous'} surface`;
+    if (commentPlacement === 'surface') {
+      setCommentStatus(`Pin target: ${label}. Click directly on the model.`);
+    }
+  }
+  updateTopbarMetrics();
+}
+
 function commentableModel(event=null) {
   if (currentMode === 'single-a' || currentMode === 'spec') return { model: reviewModelA, role: 'a' };
   if (currentMode === 'single-b') return { model: reviewModelB, role: 'b' };
+  if (currentMode === 'overlay') {
+    const resolved = resolveOverlayPinTarget();
+    if (!resolved.role) return { model: null, role: null, reason: 'overlay_hidden' };
+    return {
+      model: resolved.role === 'b' ? overlayModelB : overlayModelA,
+      role: resolved.role,
+    };
+  }
   if (currentMode === 'side-by-side' && event) {
     const rect = canvas.getBoundingClientRect();
     const halfWidth = rect.width / 2;
@@ -1433,6 +1776,7 @@ function commentableModel(event=null) {
 
 function placementModelForRole(role) {
   if (currentMode === 'side-by-side') return role === 'b' ? reviewSplitModelB : reviewSplitModelA;
+  if (currentMode === 'overlay') return role === 'b' ? overlayModelB : overlayModelA;
   return modelForRole(role);
 }
 
@@ -1544,7 +1888,12 @@ function beginCommentPlacement() {
   commentPlacement = 'surface';
   document.body.classList.add('placing-comment');
   setAutoRotate(false);
-  setCommentStatus('Click the exact place you mean. The nearest visible part will be selected.');
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+  } else {
+    setCommentStatus('Click the exact place you mean. The nearest visible part will be selected.');
+  }
+  updateTopbarMetrics();
   updateCommentTargetPreview();
 }
 
@@ -1558,6 +1907,7 @@ function cancelCommentPlacement() {
   document.getElementById('comment-part-field').classList.remove('visible');
   document.getElementById('comment-scope-field').classList.remove('visible');
   document.getElementById('comment-text').value = '';
+  updateTopbarMetrics();
   updateCommentTargetPreview();
   setCommentStatus('');
 }
@@ -1596,6 +1946,7 @@ function setPendingCommentPart(partId) {
 
 function setPendingCommentScope(scope) {
   if (!pendingCommentAnchor) return;
+  if (scope === 'both' && !hasB) return;
   pendingCommentAnchor.scope = scope;
   for (const button of document.querySelectorAll('[data-comment-scope]')) {
     button.classList.toggle('active', button.dataset.commentScope === scope);
@@ -1624,21 +1975,30 @@ function setupCommentScopeSelector(anchor) {
   document.getElementById('comment-scope-hint').textContent = `Previous = ${LABEL_A} · Current = ${LABEL_B}`;
 }
 
+function commentPartsForRole(role) {
+  if (!COMMENT_PARTS.length) return [];
+  const roleIndex = role ? partObjectsByRole[role] : null;
+  if (!roleIndex) return COMMENT_PARTS;
+  return COMMENT_PARTS.filter(part => (roleIndex.get(part.id) || []).length > 0);
+}
+
 function setupCommentPartSelector(anchor) {
   const field = document.getElementById('comment-part-field');
   const select = document.getElementById('comment-part-select');
   select.innerHTML = '';
-  if (!COMMENT_PARTS.length) {
+  const availableParts = commentPartsForRole(anchor.role);
+  if (!availableParts.length) {
     field.classList.remove('visible');
+    setPendingCommentPart(null);
     return;
   }
-  for (const part of COMMENT_PARTS) {
+  for (const part of availableParts) {
     const option = document.createElement('option');
     option.value = part.id;
     option.textContent = `${partLabel(part)} · ${part.id}`;
     select.appendChild(option);
   }
-  const suggested = COMMENT_PARTS.some(part => part.id === anchor.part_id) ? anchor.part_id : COMMENT_PARTS[0].id;
+  const suggested = availableParts.some(part => part.id === anchor.part_id) ? anchor.part_id : availableParts[0].id;
   select.value = suggested;
   field.classList.add('visible');
   setPendingCommentPart(suggested);
@@ -1649,6 +2009,7 @@ function openCommentComposer(anchor) {
   commentPlacement = null;
   commentHoverPoint = null;
   document.body.classList.remove('placing-comment');
+  updateTopbarMetrics();
   document.getElementById('comment-anchor-summary').textContent = pendingAnchorLabel(anchor);
   setupCommentPartSelector(anchor);
   setupCommentScopeSelector(anchor);
@@ -1672,9 +2033,50 @@ function surfaceCommentHit(event) {
   );
   const raycaster = new THREE.Raycaster();
   raycaster.setFromCamera(pointer, camera);
-  const hit = raycaster.intersectObject(active.model, true)
-    .find(entry => entry.object.isMesh && objectIsVisible(entry.object));
-  return { active, hit };
+  const activePlane = sectionState.enabled ? activeSectionPlaneForModel(active.model) : null;
+  const rawHits = raycaster.intersectObject(active.model, true)
+    .filter(entry => entry.object.isMesh && !entry.object.userData.isSectionHelper && objectIsVisible(entry.object));
+  if (!activePlane) {
+    return { active, hit: rawHits[0] || null };
+  }
+  const keptHits = rawHits.filter(entry => activePlane.distanceToPoint(entry.point) >= -1e-4);
+  if (currentMode !== 'overlay') {
+    const capPoint = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(activePlane, capPoint)) {
+      const tPlane = raycaster.ray.origin.distanceTo(capPoint);
+      const firstKeptByMesh = new Map();
+      for (const entry of keptHits) {
+        if (!firstKeptByMesh.has(entry.object)) firstKeptByMesh.set(entry.object, entry);
+      }
+      let capMeshSource = null;
+      for (const [mesh, entry] of firstKeptByMesh.entries()) {
+        if (meshIsGhosted(mesh) || !entry.face) continue;
+        const worldFaceNormal = entry.face.normal.clone().transformDirection(mesh.matrixWorld).normalize();
+        if (worldFaceNormal.dot(raycaster.ray.direction) > 0) {
+          capMeshSource = mesh;
+          break;
+        }
+      }
+      const firstFront = keptHits.find(entry => {
+        if (!entry.face) return true;
+        const worldFaceNormal = entry.face.normal.clone().transformDirection(entry.object.matrixWorld).normalize();
+        return worldFaceNormal.dot(raycaster.ray.direction) <= 0;
+      }) || null;
+      if (capMeshSource && (!firstFront || tPlane <= firstFront.distance + 1e-4)) {
+        return {
+          active,
+          hit: {
+            point: capPoint,
+            object: capMeshSource,
+            distance: tPlane,
+            face: null,
+            worldNormal: activePlane.normal.clone().negate(),
+          },
+        };
+      }
+    }
+  }
+  return { active, hit: keptHits[0] || null };
 }
 
 function onSurfaceCommentMove(event) {
@@ -1694,7 +2096,13 @@ function onSurfaceCommentClick(event) {
   if (commentPlacement !== 'surface') return;
   const { active, hit } = surfaceCommentHit(event);
   if (!active.model) {
-    setCommentStatus('Switch to A or B mode to place a surface pin.');
+    if (active.reason === 'overlay_hidden') {
+      setCommentStatus('Show Previous or Current in Overlay controls to place a pin.');
+    } else {
+      setCommentStatus(
+        `Switch to ${hasB ? 'Previous, Current, Side-by-side, or Overlay' : singleModelRole} mode to place a surface pin.`
+      );
+    }
     return;
   }
   if (!hit) {
@@ -1702,11 +2110,15 @@ function onSurfaceCommentClick(event) {
     return;
   }
   const local = active.model.worldToLocal(hit.point.clone());
-  const worldNormal = hit.face
-    ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
-    : new THREE.Vector3(0, 1, 0);
-  const partId = hit.object.userData.partId || detectPartId(hit.object, COMMENT_PARTS)
+  const worldNormal = hit.worldNormal
+    ? hit.worldNormal.clone()
+    : (hit.face
+      ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
+      : new THREE.Vector3(0, 1, 0));
+  const roleParts = commentPartsForRole(active.role);
+  const rawPartId = hit.object.userData.partId || detectPartId(hit.object, roleParts)
     || closestVisiblePartId(event.clientX, event.clientY, active);
+  const partId = roleParts.some(part => part.id === rawPartId) ? rawPartId : null;
   openCommentComposer({
     kind: 'surface',
     point_mm: yUpToCad(local),
@@ -1923,6 +2335,7 @@ function commentPartMeshes(partId, role, useCurrentParts=false) {
 function commentPartVisible(comment, role) {
   // Check the model actually drawn in this viewport. Split and overlay views
   // have their own copies, whose visibility can differ from the single view.
+  if (currentMode === 'overlay' && !overlayRoleVisible(role)) return false;
   const model = currentMode === 'side-by-side'
     ? (role === 'b' ? reviewSplitModelB : reviewSplitModelA)
     : currentMode === 'overlay' ? (role === 'b' ? overlayModelB : overlayModelA)
@@ -1996,9 +2409,28 @@ function restoreCommentView(comment) {
   const carriedMode = hasB && scope === 'a' ? 'single-a'
     : (hasB && scope === 'b' ? 'single-b' : (PARTS_MODEL === 'b' && hasB ? 'single-b' : 'single-a'));
   const mode = comment.target?.scope
-    ? (scope === 'both' && hasB ? 'side-by-side' : carriedMode)
+    ? (view.mode === 'overlay' && hasB
+        ? 'overlay'
+        : (scope === 'both' && hasB ? 'side-by-side' : carriedMode))
     : (sameViewerVersion(comment) ? view.mode : carriedMode);
   if (mode && !['agent-view', 'parts'].includes(mode)) setMode(mode);
+  if (currentMode === 'overlay' && hasB) {
+    const rolesToShow = scope === 'both' ? ['a', 'b'] : [scope];
+    for (const role of rolesToShow) {
+      if (role !== 'a' && role !== 'b') continue;
+      const checkbox = document.getElementById(role === 'b' ? 'visible-b' : 'visible-a');
+      const slider = document.getElementById(role === 'b' ? 'opacity-b' : 'opacity-a');
+      if (checkbox && !checkbox.checked) {
+        checkbox.checked = true;
+        checkbox.dispatchEvent(new Event('change'));
+      }
+      if (slider && Number(slider.value) <= 0) {
+        slider.value = '70';
+        slider.dispatchEvent(new Event('input'));
+      }
+    }
+    syncOverlayPinTargetUI();
+  }
   if (Array.isArray(view.position) && Array.isArray(view.target)) {
     camera.position.fromArray(view.position);
     controls.target.fromArray(view.target);
@@ -2309,6 +2741,7 @@ function updateCommentTargetPreview() {
     return;
   }
   const role = pendingCommentAnchor?.role || commentHoverPoint?.role || PARTS_MODEL;
+  marker.dataset.targetRole = currentMode === 'overlay' ? role : '';
   const position = projectCommentPoint(new THREE.Vector3(...rawPoint), role, rect);
   if (!position) {
     marker.style.display = 'none';
@@ -2383,11 +2816,7 @@ function setupReviewComments() {
   canvas.addEventListener('pointermove', onSurfaceCommentMove);
   canvas.addEventListener('pointerleave', onSurfaceCommentLeave);
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && (commentPlacement || pendingCommentAnchor)) {
-      cancelCommentPlacement();
-      return;
-    }
-    if (event.key.toLowerCase() === 'c' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+    if (event.key.toLowerCase() === 'c' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
       beginCommentPlacement();
     }
   });
@@ -2404,6 +2833,7 @@ window.agentcadViewer.reviewDebugState = () => ({
   comments: reviewComments,
   placement: commentPlacement,
   pending_anchor: pendingCommentAnchor,
+  overlay_pin_target: currentMode === 'overlay' ? resolveOverlayPinTarget().role : null,
 });
 window.agentcadViewer.selectedPartScreenPoint = () => {
   const meshes = partState.selected ? (partObjects.get(partState.selected) || []) : [];
@@ -2466,6 +2896,7 @@ function applyPartState() {
     const shouldGhost = partState.ghostRest && !partIsPrimary(partId);
     mesh.material = shouldGhost ? mesh.userData.ghostMaterial : mesh.userData.originalMaterial;
   }
+  if (viewerReady || sectionState.enabled) syncSectionToScenes();
   publishViewerDebugState();
 }
 
@@ -2727,6 +3158,11 @@ function setupReviewPanel() {
     const report = REVIEW.validation;
     document.getElementById('review-heading').textContent = 'Validation';
     document.getElementById('btn-spec').textContent = 'Validation';
+    const closeBtn = document.getElementById('close-spec-btn');
+    if (closeBtn) {
+      closeBtn.setAttribute('aria-label', 'Close Validation');
+      closeBtn.title = 'Close Validation (Esc)';
+    }
     document.querySelector('#review-measure-section h2').textContent = 'Findings and next checks';
     pill.textContent = report.is_valid === true ? 'pass' : report.is_valid === false ? 'fail' : 'undetermined';
     pill.className = 'pill ' + (report.is_valid === true ? 'pass' : report.is_valid === false ? 'fail' : 'info');
@@ -2787,6 +3223,11 @@ function setupChangeReceiptPanel() {
   const tone = state === 'valid' ? 'pass' : state === 'invalid' ? 'fail' : 'info';
   document.getElementById('review-heading').textContent = 'Change checks';
   document.getElementById('btn-spec').textContent = 'Change checks';
+  const closeBtn = document.getElementById('close-spec-btn');
+  if (closeBtn) {
+    closeBtn.setAttribute('aria-label', 'Close Change checks');
+    closeBtn.title = 'Close Change checks (Esc)';
+  }
   const pill = document.getElementById('review-pill');
   pill.textContent = state;
   pill.className = 'pill ' + tone;
@@ -3092,22 +3533,68 @@ function refreshActiveReviewMarkers() {
 const canvas = document.getElementById('canvas');
 // preserveDrawingBuffer keeps the canvas readable for GIF export between
 // renders (without it, toDataURL / drawImage returns a blank frame).
-const renderer = new THREE.WebGLRenderer({ antialias: true, canvas, preserveDrawingBuffer: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, canvas, preserveDrawingBuffer: true, stencil: true });
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
+renderer.localClippingEnabled = true;
+function updateTopbarMetrics() {
+  const topbar = document.getElementById('viewer-topbar');
+  if (!topbar) return;
+  const rect = topbar.getBoundingClientRect();
+  const height = Math.max(Math.ceil(rect.bottom), topbar.offsetHeight || 0, 40);
+  document.body.style.setProperty('--topbar-height', `${height}px`);
+  let hudTop = height + 10;
+  if (document.body.classList.contains('split-open')) {
+    const labelL = document.getElementById('label-left');
+    if (labelL && labelL.style.display !== 'none') {
+      hudTop = Math.max(hudTop, Math.ceil(labelL.getBoundingClientRect().bottom) + 10);
+    }
+  }
+  document.body.style.setProperty('--hud-top', `${hudTop}px`);
+
+  let controlsTop = height + 12;
+  if (document.body.classList.contains('placing-comment')) {
+    const hud = document.getElementById('comment-placement-hud');
+    const hudRect = hud ? hud.getBoundingClientRect() : null;
+    if (hudRect && hudRect.width > 0 && hudRect.height > 0) {
+      for (const id of ['part-controls', 'overlay-controls']) {
+        const panel = document.getElementById(id);
+        if (!panel || panel.style.display === 'none') continue;
+        const panelRect = panel.getBoundingClientRect();
+        if (panelRect.width > 0 && panelRect.right + 10 > hudRect.left) {
+          controlsTop = Math.max(controlsTop, Math.ceil(hudRect.bottom) + 10);
+        }
+      }
+    }
+  }
+  document.body.style.setProperty('--controls-top', `${controlsTop}px`);
+  const banners = document.getElementById('viewer-banners');
+  const bannersHeight = banners ? Math.ceil(banners.getBoundingClientRect().height) : 0;
+  const bottomReserved = bannersHeight > 0 ? Math.max(80, 80 + bannersHeight + 10) : 80;
+  document.body.style.setProperty('--bottom-reserved', `${bottomReserved}px`);
+}
+if (typeof ResizeObserver !== 'undefined') {
+  const topbarEl = document.getElementById('viewer-topbar');
+  if (topbarEl) new ResizeObserver(updateTopbarMetrics).observe(topbarEl);
+  const hudEl = document.getElementById('comment-placement-hud');
+  if (hudEl) new ResizeObserver(updateTopbarMetrics).observe(hudEl);
+  const bannersEl = document.getElementById('viewer-banners');
+  if (bannersEl) new ResizeObserver(updateTopbarMetrics).observe(bannersEl);
+}
 function resize() {
   // Must NOT pass updateStyle=false here — that leaves the canvas CSS at its
   // previous size and the canvas ends up 2x the viewport on high-DPR displays,
   // pushing the model off-screen.
-  const specWidth = currentMode === "spec" && hasReview ? 396 : 0;
+  const specEl = document.getElementById('spec-panel');
+  const specWidth = currentMode === "spec" && hasReview ? (specEl?.offsetWidth || 396) : 0;
   const panel = document.getElementById('comments-panel');
   const commentWidth = panel.classList.contains('open') ? panel.offsetWidth : 0;
   const width = Math.max(1, window.innerWidth - specWidth - commentWidth);
   panel.style.right = `${specWidth}px`;
   document.body.style.setProperty('--viewer-width', `${width}px`);
-  document.getElementById('modes').style.right = `${specWidth + commentWidth + 10}px`;
   renderer.setSize(width, window.innerHeight);
+  updateTopbarMetrics();
 }
 window.addEventListener('resize', resize);
 
@@ -3166,6 +3653,14 @@ function attach(scene, url, { material, onMesh, alignToCenter=false }) {
     if (!url) { resolve(null); return; }
     loader.load(url, gltf => {
       const model = gltf.scene;
+      const localBox = new THREE.Box3().setFromObject(model);
+      if (!localBox.isEmpty()) {
+        model.userData.cadBounds = {
+          x: [localBox.min.x, localBox.max.x],
+          y: [-localBox.max.z, -localBox.min.z],
+          z: [localBox.min.y, localBox.max.y],
+        };
+      }
       if (material) {
         model.traverse(c => { if (c.isMesh) c.material = material; });
       }
@@ -3200,7 +3695,254 @@ function attach(scene, url, { material, onMesh, alignToCenter=false }) {
   });
 }
 
-function fitCamera(box=combinedBox, preserveDirection=false) {
+const CAMERA_PRESETS = {
+  iso: [1.2, 0.8, 1.2],
+  lower_iso: [1.2, -0.8, 1.2],
+  top: [0, 1, 0.001],
+  bottom: [0, -1, 0.001],
+  front: [0, 0, 1],
+  back: [0, 0, -1],
+  right: [1, 0, 0],
+  left: [-1, 0, 0],
+};
+
+function renderAgentHandoffBanner(handoff) {
+  const banner = document.getElementById('agent-handoff-banner');
+  const labelEl = document.getElementById('agent-handoff-banner-label');
+  const noteEl = document.getElementById('agent-handoff-banner-note');
+  const idsEl = document.getElementById('agent-handoff-banner-ids');
+  if (!banner) return;
+  const label = handoff && handoff.label ? String(handoff.label) : '';
+  const note = handoff && handoff.note ? String(handoff.note) : '';
+  const ids = Array.isArray(handoff && handoff.selected_entity_ids) ? handoff.selected_entity_ids : [];
+  const duplicatedByPartReview = Boolean(
+    PART_REVIEW
+    && !ids.length
+    && label === (PART_REVIEW.review_label || '')
+    && note === (PART_REVIEW.note || '')
+  );
+  if ((!label && !note && !ids.length) || duplicatedByPartReview) {
+    banner.classList.remove('visible');
+    return;
+  }
+  labelEl.textContent = label || 'Agent view';
+  noteEl.textContent = note;
+  noteEl.style.display = note ? '' : 'none';
+  idsEl.textContent = '';
+  for (const id of ids) {
+    const pill = document.createElement('span');
+    pill.className = 'id-pill';
+    pill.textContent = String(id);
+    idsEl.appendChild(pill);
+  }
+  idsEl.style.display = ids.length ? 'flex' : 'none';
+  banner.classList.add('visible');
+}
+
+document.getElementById('agent-handoff-dismiss-btn')?.addEventListener('click', () => {
+  document.getElementById('agent-handoff-banner')?.classList.remove('visible');
+});
+
+function boxForPartIds(partIds) {
+  const meshes = partIds.flatMap(id => partObjects.get(id) || []);
+  const box = new THREE.Box3();
+  for (const mesh of meshes) box.expandByObject(mesh);
+  return box;
+}
+
+function visibleModelBox() {
+  const models = splitMode ? [reviewSplitModelA, reviewSplitModelB]
+    : currentMode === 'overlay' ? [overlayModelA, overlayModelB]
+    : [currentMode === 'single-b' ? reviewModelB : reviewModelA];
+  const box = new THREE.Box3();
+  for (const model of models) {
+    model?.traverseVisible(mesh => {
+      if (mesh.isMesh) box.expandByObject(mesh);
+    });
+  }
+  return box.isEmpty() ? combinedBox : box;
+}
+
+function resetBaselinePartState() {
+  partState.selected = (PART_REVIEW && (PART_REVIEW.selected || PART_REVIEW.focus)) || null;
+  partState.focus = (PART_REVIEW && PART_REVIEW.focus) || null;
+  partState.hidden = new Set((PART_REVIEW && PART_REVIEW.hidden) || []);
+  partState.isolated = new Set((PART_REVIEW && PART_REVIEW.isolated) || []);
+  partState.ghostRest = Boolean(PART_REVIEW && PART_REVIEW.ghost_rest);
+}
+
+function activeSceneModelForCamera() {
+  if (currentMode === 'single-b') return reviewModelB || reviewModelA;
+  if (currentMode === 'overlay') return overlayModelB || overlayModelA || reviewModelA;
+  if (currentMode === 'side-by-side') return reviewSplitModelB || reviewSplitModelA || reviewModelA;
+  return reviewModelA || reviewModelB;
+}
+
+function cadCameraPointToWorld(point) {
+  const local = cadToYUp(point);
+  const model = activeSceneModelForCamera();
+  if (model) {
+    model.updateWorldMatrix(true, false);
+    return model.localToWorld(local);
+  }
+  return local;
+}
+
+function applyViewerConfig(config, { reset = false } = {}) {
+  const warnings = [];
+  const prevConfig = activeViewerConfig;
+
+  if (reset || config === null) {
+    activeViewerConfig = null;
+    const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
+    if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
+    resetBaselinePartState();
+    applyPartState();
+    setSectionState({ enabled: false }, { replace: true });
+    setCommentPanel(false, { preserveCamera: true });
+    renderAgentHandoffBanner(null);
+    fitCamera();
+    if (PART_REVIEW && partState.focus) focusPart(partState.focus);
+    renderReviewComments();
+    publishViewerDebugState();
+    return warnings;
+  }
+
+  if (!config || typeof config !== 'object') return warnings;
+  activeViewerConfig = config;
+
+  // Each configure call replaces the active ViewerConfig rather than merging:
+  // restore baseline mode/parts/handoff/panel defaults for omitted fields.
+  if (config.mode) {
+    const btn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === config.mode);
+    if (btn && !btn.disabled) {
+      setMode(config.mode);
+    } else {
+      warnings.push(`Mode '${config.mode}' is unavailable in this viewer`);
+    }
+  } else if (prevConfig && prevConfig.mode && !(config.panels && config.panels.spec_open === true)) {
+    const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
+    if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
+  }
+
+  resetBaselinePartState();
+  let focusIds = [];
+  if (config.parts && typeof config.parts === 'object') {
+    const p = config.parts;
+    const knownParts = new Set(PARTS.map(item => item.id));
+    if (Array.isArray(p.isolated) || Array.isArray(p.isolated_groups)) {
+      const nextIsolated = new Set();
+      for (const id of p.isolated || []) {
+        if (knownParts.has(id)) nextIsolated.add(id);
+      }
+      for (const gid of p.isolated_groups || []) {
+        for (const id of groupPartIds(gid)) nextIsolated.add(id);
+      }
+      partState.isolated = nextIsolated;
+    }
+    if (Array.isArray(p.hidden) || Array.isArray(p.hidden_groups)) {
+      const nextHidden = new Set();
+      for (const id of p.hidden || []) {
+        if (knownParts.has(id)) nextHidden.add(id);
+      }
+      for (const gid of p.hidden_groups || []) {
+        for (const id of groupPartIds(gid)) nextHidden.add(id);
+      }
+      partState.hidden = nextHidden;
+    }
+    if ('ghost_rest' in p && typeof p.ghost_rest === 'boolean') {
+      partState.ghostRest = p.ghost_rest;
+    }
+    if ('selected' in p) {
+      partState.selected = p.selected && knownParts.has(p.selected) ? p.selected : null;
+    }
+    if (p.focus && knownParts.has(p.focus)) {
+      partState.focus = p.focus;
+      partState.selected = p.focus;
+      focusIds = [p.focus];
+    } else if (p.focus_group) {
+      const ids = groupPartIds(p.focus_group);
+      if (ids.length) {
+        partState.focus = ids[0];
+        partState.selected = ids[0];
+        focusIds = ids;
+      }
+    }
+  }
+  applyPartState();
+
+  if (config.camera && typeof config.camera === 'object') {
+    setAutoRotate(false);
+    const cam = config.camera;
+    if (cam.preset && CAMERA_PRESETS[cam.preset]) {
+      const dir = new THREE.Vector3(...CAMERA_PRESETS[cam.preset]).normalize();
+      const targetBox = focusIds.length ? boxForPartIds(focusIds) : visibleModelBox();
+      fitCamera(targetBox.isEmpty() ? combinedBox : targetBox, false, dir);
+    } else if (
+      Array.isArray(cam.position) && cam.position.length === 3 && cam.position.every(Number.isFinite)
+      && Array.isArray(cam.target) && cam.target.length === 3 && cam.target.every(Number.isFinite)
+    ) {
+      const worldPos = cadCameraPointToWorld(cam.position);
+      const worldTarget = cadCameraPointToWorld(cam.target);
+      const dist = Math.max(worldPos.distanceTo(worldTarget), 0.1);
+      const sceneBox = visibleModelBox();
+      const radius = sceneBox.isEmpty() ? dist : Math.max(sceneBox.getBoundingSphere(new THREE.Sphere()).radius, 0.01);
+      controls.enableDamping = false;
+      controls.update();
+      camera.position.copy(worldPos);
+      controls.target.copy(worldTarget);
+      camera.near = Math.max(Math.min(radius, dist) * 0.001, 0.01);
+      camera.far = Math.max(radius * 100, dist + radius * 4, 1000);
+      camera.lookAt(controls.target);
+      camera.updateProjectionMatrix();
+      controls.update();
+      controls.enableDamping = true;
+    }
+  } else if (focusIds.length) {
+    focusPartIds(focusIds);
+  } else if (prevConfig && (prevConfig.camera || prevConfig.parts?.focus || prevConfig.parts?.focus_group)) {
+    fitCamera();
+    if (PART_REVIEW && partState.focus) focusPart(partState.focus);
+  }
+
+  const prevPanels = prevConfig && prevConfig.panels ? prevConfig.panels : {};
+  const nextPanels = config.panels && typeof config.panels === 'object' ? config.panels : {};
+  if (config.section && typeof config.section === 'object') {
+    setSectionState(config.section, { replace: true });
+  } else if (sectionState.enabled) {
+    setSectionState({ enabled: false }, { replace: true });
+  }
+  if (typeof nextPanels.spec_open === 'boolean') {
+    if (nextPanels.spec_open) {
+      if (hasReview) setMode('spec');
+      else warnings.push('Spec/validation panel is unavailable in this viewer');
+    } else if (currentMode === 'spec') {
+      closeSpecPanel();
+    }
+  } else if (prevPanels.spec_open === true && !config.mode && currentMode === 'spec' && DEFAULT_MODE !== 'spec') {
+    const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
+    if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
+  }
+  if (typeof nextPanels.comments_open === 'boolean') {
+    if (!nextPanels.comments_open) {
+      setCommentPanel(false, { preserveCamera: true });
+    } else if (reviewEnabled && !['parts', 'agent-view'].includes(currentMode)) {
+      setCommentPanel(true, { preserveCamera: true });
+    } else if (!reviewEnabled) {
+      warnings.push('Comments require the live HTTP viewer');
+    }
+  } else if (prevPanels.comments_open === true) {
+    setCommentPanel(false, { preserveCamera: true });
+  }
+
+  renderAgentHandoffBanner(config.handoff || null);
+
+  renderReviewComments();
+  publishViewerDebugState();
+  return warnings;
+}
+
+function fitCamera(box=combinedBox, preserveDirection=false, directionOverride=null) {
   if (box.isEmpty()) return;
   // Clear any pending pan/rotation before positioning the camera, so damping
   // cannot pull the model off center again after Fit view.
@@ -3209,7 +3951,8 @@ function fitCamera(box=combinedBox, preserveDirection=false) {
   controls.enableDamping = false;
   controls.autoRotate = false;
   controls.update();
-  const direction = preserveDirection ? camera.position.clone().sub(controls.target).normalize()
+  const direction = directionOverride ? directionOverride.clone().normalize()
+    : preserveDirection ? camera.position.clone().sub(controls.target).normalize()
     : new THREE.Vector3(1.2, 0.8, 1.2).normalize();
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 0.01);
@@ -3291,7 +4034,10 @@ Promise.all([
   applyPartState();
   refreshActiveReviewMarkers();
   if (partState.focus) focusPart(partState.focus);
+  if (VIEWER_CONFIG) applyViewerConfig(VIEWER_CONFIG);
+  else updateSectionControlsUI();
   viewerReady = true;
+  syncSectionToScenes();
   renderReviewComments();
   publishViewerDebugState();
   tellProject('agentcad:ready');
@@ -3304,6 +4050,31 @@ let currentScene = sceneA_single;
 let splitMode = false;
 resize();
 
+function setPrimaryLabel(text, { copyValue = '' } = {}) {
+  const labelL = document.getElementById('label-left');
+  const textEl = document.getElementById('label-left-text');
+  const copyBtn = document.getElementById('label-left-copy');
+  if (!labelL || !textEl) return;
+  textEl.textContent = text;
+  labelL.dataset.fullLabel = text;
+  labelL.dataset.copyValue = copyValue || text;
+  labelL.title = text;
+  if (copyBtn) {
+    const showCopy = Boolean(copyValue) || text.length > 28;
+    copyBtn.style.display = showCopy ? 'inline-block' : 'none';
+    copyBtn.textContent = 'Copy';
+  }
+  labelL.style.display = 'inline-flex';
+}
+
+function closeSpecPanel() {
+  if (currentMode !== 'spec') return;
+  const fallbackMode = lastNonSpecMode && lastNonSpecMode !== 'spec'
+    ? lastNonSpecMode
+    : 'single-a';
+  setMode(fallbackMode);
+}
+
 function setMode(mode) {
   // Validate
   if (!hasB && (mode === 'single-b' || mode === 'side-by-side' || mode === 'overlay')) return;
@@ -3311,12 +4082,17 @@ function setMode(mode) {
   if (!hasPartsView && mode === 'parts') return;
   if (!hasReview && mode === 'spec') return;
 
+  if (['single-a', 'single-b', 'side-by-side', 'overlay'].includes(mode)) {
+    lastNonSpecMode = mode;
+  }
   currentMode = mode;
   const spatialCommentsAvailable = !['agent-view', 'parts'].includes(mode);
   const commentToggle = document.getElementById('comment-toggle-btn');
   document.getElementById('pan-btn').style.display = spatialCommentsAvailable ? '' : 'none';
   document.getElementById('fit-view-btn').style.display = spatialCommentsAvailable ? '' : 'none';
+  document.getElementById('section-btn').style.display = spatialCommentsAvailable ? '' : 'none';
   if (!spatialCommentsAvailable) {
+    document.getElementById('section-controls').classList.remove('open');
     document.getElementById('comments-panel').classList.remove('open');
     commentToggle.classList.remove('active');
     commentToggle.setAttribute('aria-expanded', 'false');
@@ -3328,6 +4104,11 @@ function setMode(mode) {
   document.querySelectorAll('#modes button').forEach(b => {
     b.classList.toggle('active', b.dataset.mode === mode);
   });
+  const btnSpec = document.getElementById('btn-spec');
+  if (btnSpec) {
+    btnSpec.setAttribute('aria-expanded', String(mode === 'spec'));
+    btnSpec.setAttribute('aria-pressed', String(mode === 'spec'));
+  }
 
   const agentPanel = document.getElementById('agent-view');
   const partsPanel = document.getElementById('parts-view');
@@ -3368,6 +4149,7 @@ function setMode(mode) {
     infoEl.style.display = 'none';
     pauseBtnEl.style.display = 'none';
     exportBtnEl.style.display = 'none';
+    updateTopbarMetrics();
     return;
   }
 
@@ -3378,27 +4160,32 @@ function setMode(mode) {
     infoEl.style.display = 'none';
     pauseBtnEl.style.display = 'none';
     exportBtnEl.style.display = 'none';
+    updateTopbarMetrics();
     return;
   }
+
+  const copyIdA = (REVIEW && REVIEW.change_receipt && REVIEW.change_receipt.candidate && REVIEW.change_receipt.candidate.revision_id)
+    || (VIEWER_CONTEXT && VIEWER_CONTEXT.revision_id) || '';
 
   if (mode === 'single-a') {
     clearReviewMarkers();
     currentScene = sceneA_single;
-    labelL.textContent = `${hasB ? 'Previous' : singleModelRole} · ${LABEL_A}`;
-    labelL.style.display = 'block';
+    setPrimaryLabel(`${hasB ? 'Previous' : singleModelRole} · ${LABEL_A}`, { copyValue: copyIdA });
     if (hasParts && PARTS_MODEL === 'a') partControls.style.display = 'block';
   } else if (mode === 'single-b') {
     clearReviewMarkers();
     currentScene = sceneB_single;
-    labelL.textContent = `Current · ${LABEL_B}`;
-    labelL.style.display = 'block';
+    setPrimaryLabel(`Current · ${LABEL_B}`);
     if (hasParts && PARTS_MODEL === 'b') partControls.style.display = 'block';
   } else if (mode === 'side-by-side') {
     clearReviewMarkers();
     splitMode = true;
     divider.style.display = 'block';
-    labelL.textContent = 'Previous · ' + LABEL_A; labelL.style.display = 'block';
-    labelR.textContent = 'Current · ' + LABEL_B; labelR.style.display = 'block';
+    setPrimaryLabel('Previous · ' + LABEL_A);
+    labelR.textContent = 'Current · ' + LABEL_B;
+    labelR.title = 'Current · ' + LABEL_B;
+    labelR.dataset.fullLabel = 'Current · ' + LABEL_B;
+    labelR.style.display = 'block';
   } else if (mode === 'overlay') {
     clearReviewMarkers();
     currentScene = sceneOverlay;
@@ -3407,17 +4194,416 @@ function setMode(mode) {
     currentScene = sceneA_single;
     if (hasParts && PARTS_MODEL === 'a') partControls.style.display = 'block';
     specPanel.style.display = 'grid';
-    labelL.textContent = `${hasB ? 'Previous' : singleModelRole} · ${LABEL_A}`;
-    labelL.style.display = 'block';
-    selectFirstReviewRow();
+    setPrimaryLabel(`${hasB ? 'Previous' : singleModelRole} · ${LABEL_A}`, { copyValue: copyIdA });
+    if (document.querySelector('#spec-panel .review-row.active')) {
+      refreshActiveReviewMarkers();
+    } else {
+      selectFirstReviewRow();
+    }
+  }
+  updateTopbarMetrics();
+  syncOverlayPinTargetUI();
+  updateSectionControlsUI();
+  if (viewerReady) {
+    syncSectionToScenes();
+    renderReviewComments();
+    publishViewerDebugState();
   }
 }
 
+// ---- Interactive stencil-capped Section/Cutaway ----
+const sectionCapMaterial = new THREE.MeshStandardMaterial({
+  color: 0xd97706,
+  metalness: 0.08,
+  roughness: 0.65,
+  side: THREE.DoubleSide,
+  stencilWrite: true,
+  stencilRef: 0,
+  stencilFunc: THREE.NotEqualStencilFunc,
+  stencilFail: THREE.ReplaceStencilOp,
+  stencilZFail: THREE.ReplaceStencilOp,
+  stencilZPass: THREE.ReplaceStencilOp,
+});
+
+function createSectionSceneEntry(scene, getModels, { stencilCap = true } = {}) {
+  const plane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
+  const entry = {
+    scene,
+    getModels,
+    stencilCap,
+    plane,
+    extraPlanes: new WeakMap(),
+    stencilGroup: null,
+    capMesh: null,
+    stencilPairs: [],
+    built: false,
+  };
+  if (stencilCap) {
+    entry.stencilGroup = new THREE.Group();
+    entry.stencilGroup.visible = false;
+    entry.stencilGroup.userData.isSectionHelper = true;
+    scene.add(entry.stencilGroup);
+    entry.capMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), sectionCapMaterial);
+    entry.capMesh.renderOrder = 2;
+    entry.capMesh.visible = false;
+    entry.capMesh.frustumCulled = false;
+    entry.capMesh.userData.isSectionHelper = true;
+    scene.add(entry.capMesh);
+  }
+  return entry;
+}
+
+const sectionScenes = [
+  createSectionSceneEntry(sceneA_single, () => reviewModelA ? [reviewModelA] : [], { stencilCap: true }),
+  createSectionSceneEntry(sceneB_single, () => reviewModelB ? [reviewModelB] : [], { stencilCap: true }),
+  createSectionSceneEntry(sceneA_split, () => reviewSplitModelA ? [reviewSplitModelA] : [], { stencilCap: true }),
+  createSectionSceneEntry(sceneB_split, () => reviewSplitModelB ? [reviewSplitModelB] : [], { stencilCap: true }),
+  createSectionSceneEntry(sceneOverlay, () => [overlayModelA, overlayModelB].filter(Boolean), { stencilCap: false }),
+];
+
+function unionCadBounds(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    x: [Math.min(a.x[0], b.x[0]), Math.max(a.x[1], b.x[1])],
+    y: [Math.min(a.y[0], b.y[0]), Math.max(a.y[1], b.y[1])],
+    z: [Math.min(a.z[0], b.z[0]), Math.max(a.z[1], b.z[1])],
+  };
+}
+
+function activeCadBounds() {
+  let bounds = null;
+  if (hasB && (currentMode === 'overlay' || currentMode === 'side-by-side')) {
+    bounds = unionCadBounds(
+      reviewModelA?.userData?.cadBounds || reviewSplitModelA?.userData?.cadBounds || overlayModelA?.userData?.cadBounds,
+      reviewModelB?.userData?.cadBounds || reviewSplitModelB?.userData?.cadBounds || overlayModelB?.userData?.cadBounds,
+    );
+  } else {
+    const model = activeSceneModelForCamera();
+    bounds = model?.userData?.cadBounds
+      || reviewModelB?.userData?.cadBounds
+      || reviewModelA?.userData?.cadBounds;
+  }
+  if (bounds) {
+    return {
+      x: [Number(bounds.x[0].toFixed(4)), Number(bounds.x[1].toFixed(4))],
+      y: [Number(bounds.y[0].toFixed(4)), Number(bounds.y[1].toFixed(4))],
+      z: [Number(bounds.z[0].toFixed(4)), Number(bounds.z[1].toFixed(4))],
+    };
+  }
+  if (!combinedBox.isEmpty()) {
+    return {
+      x: [Number(combinedBox.min.x.toFixed(4)), Number(combinedBox.max.x.toFixed(4))],
+      y: [Number((-combinedBox.max.z).toFixed(4)), Number((-combinedBox.min.z).toFixed(4))],
+      z: [Number(combinedBox.min.y.toFixed(4)), Number(combinedBox.max.y.toFixed(4))],
+    };
+  }
+  return { x: [-50, 50], y: [-50, 50], z: [-50, 50] };
+}
+
+function sectionWorldPlaneForModel(model, axis, offsetMm, flip, targetPlane = new THREE.Plane()) {
+  const cadPoint = axis === 'x' ? [offsetMm, 0, 0] : (axis === 'y' ? [0, offsetMm, 0] : [0, 0, offsetMm]);
+  const sign = flip ? 1 : -1;
+  const cadNormal = axis === 'x' ? [sign, 0, 0] : (axis === 'y' ? [0, sign, 0] : [0, 0, sign]);
+  const worldNormal = cadToYUp(cadNormal).normalize();
+  const localPt = cadToYUp(cadPoint);
+  let worldPoint = localPt;
+  if (model) {
+    model.updateWorldMatrix(true, false);
+    worldPoint = model.localToWorld(localPt);
+  }
+  targetPlane.setFromNormalAndCoplanarPoint(worldNormal, worldPoint);
+  return { plane: targetPlane, worldPoint, worldNormal };
+}
+
+function activeSectionPlaneForModel(model) {
+  if (!sectionState.enabled || !model) return null;
+  return sectionWorldPlaneForModel(model, sectionState.axis, sectionState.offset_mm, sectionState.flip).plane;
+}
+
+function ensureSectionStencilHelpers(entry) {
+  if (!entry.stencilCap || entry.built) return;
+  const models = entry.getModels();
+  if (!models.length) return;
+  const backMat = new THREE.MeshBasicMaterial({
+    depthWrite: false,
+    depthTest: false,
+    colorWrite: false,
+    stencilWrite: true,
+    stencilFunc: THREE.AlwaysStencilFunc,
+    side: THREE.BackSide,
+    stencilFail: THREE.IncrementWrapStencilOp,
+    stencilZFail: THREE.IncrementWrapStencilOp,
+    stencilZPass: THREE.IncrementWrapStencilOp,
+    clippingPlanes: [entry.plane],
+  });
+  const frontMat = new THREE.MeshBasicMaterial({
+    depthWrite: false,
+    depthTest: false,
+    colorWrite: false,
+    stencilWrite: true,
+    stencilFunc: THREE.AlwaysStencilFunc,
+    side: THREE.FrontSide,
+    stencilFail: THREE.DecrementWrapStencilOp,
+    stencilZFail: THREE.DecrementWrapStencilOp,
+    stencilZPass: THREE.DecrementWrapStencilOp,
+    clippingPlanes: [entry.plane],
+  });
+  for (const model of models) {
+    model.updateWorldMatrix(true, true);
+    model.traverse(child => {
+      if (!child.isMesh || !child.geometry || child.userData.isSectionHelper) return;
+      const backMesh = new THREE.Mesh(child.geometry, backMat);
+      backMesh.matrixAutoUpdate = false;
+      backMesh.matrix.copy(child.matrixWorld);
+      backMesh.renderOrder = 1;
+      backMesh.frustumCulled = false;
+      backMesh.userData.isSectionHelper = true;
+      const frontMesh = new THREE.Mesh(child.geometry, frontMat);
+      frontMesh.matrixAutoUpdate = false;
+      frontMesh.matrix.copy(child.matrixWorld);
+      frontMesh.renderOrder = 1;
+      frontMesh.frustumCulled = false;
+      frontMesh.userData.isSectionHelper = true;
+      entry.stencilGroup.add(backMesh, frontMesh);
+      entry.stencilPairs.push({ sourceMesh: child, backMesh, frontMesh });
+    });
+  }
+  entry.built = true;
+}
+
+function applyClippingToModel(model, plane, enabled) {
+  if (!model) return;
+  model.traverse(child => {
+    if (!child.isMesh || child.userData.isSectionHelper) return;
+    const mats = [
+      ...meshMaterials(child),
+      ...(child.userData.originalMaterial ? (Array.isArray(child.userData.originalMaterial) ? child.userData.originalMaterial : [child.userData.originalMaterial]) : []),
+      ...(child.userData.ghostMaterial ? (Array.isArray(child.userData.ghostMaterial) ? child.userData.ghostMaterial : [child.userData.ghostMaterial]) : []),
+    ];
+    const seen = new Set();
+    for (const mat of mats) {
+      if (!mat || seen.has(mat)) continue;
+      seen.add(mat);
+      mat.clippingPlanes = enabled ? [plane] : [];
+      mat.clipShadows = true;
+    }
+  });
+}
+
+function syncSectionToScenes() {
+  const size = combinedBox.isEmpty() ? new THREE.Vector3(100, 100, 100) : combinedBox.getSize(new THREE.Vector3());
+  const capSize = Math.max(size.x, size.y, size.z, 20) * 4;
+  for (const entry of sectionScenes) {
+    const models = entry.getModels();
+    if (!models.length) continue;
+    if (sectionState.enabled) {
+      ensureSectionStencilHelpers(entry);
+    }
+    if (entry.stencilCap) {
+      const { worldPoint, worldNormal } = sectionWorldPlaneForModel(
+        models[0],
+        sectionState.axis,
+        sectionState.offset_mm,
+        sectionState.flip,
+        entry.plane,
+      );
+      applyClippingToModel(models[0], entry.plane, sectionState.enabled);
+      if (entry.stencilGroup) {
+        entry.stencilGroup.visible = sectionState.enabled;
+        for (const pair of entry.stencilPairs) {
+          const vis = sectionState.enabled && objectIsVisible(pair.sourceMesh) && !meshIsGhosted(pair.sourceMesh);
+          pair.backMesh.visible = vis;
+          pair.frontMesh.visible = vis;
+        }
+      }
+      if (entry.capMesh) {
+        entry.capMesh.visible = sectionState.enabled;
+        if (sectionState.enabled) {
+          entry.capMesh.scale.set(capSize, capSize, 1);
+          entry.capMesh.position.copy(worldPoint);
+          entry.capMesh.lookAt(worldPoint.clone().add(worldNormal));
+        }
+      }
+    } else {
+      for (const model of models) {
+        let modelPlane = entry.extraPlanes.get(model);
+        if (!modelPlane) {
+          modelPlane = new THREE.Plane();
+          entry.extraPlanes.set(model, modelPlane);
+        }
+        sectionWorldPlaneForModel(model, sectionState.axis, sectionState.offset_mm, sectionState.flip, modelPlane);
+        applyClippingToModel(model, modelPlane, sectionState.enabled);
+      }
+    }
+  }
+}
+
+function updateSectionControlsUI() {
+  const btn = document.getElementById('section-btn');
+  const panel = document.getElementById('section-controls');
+  const slider = document.getElementById('section-offset');
+  const valueEl = document.getElementById('section-offset-value');
+  const keptEl = document.getElementById('section-kept-label');
+  const flipBtn = document.getElementById('section-flip-btn');
+  if (!btn || !panel || !slider) return;
+
+  const bounds = activeCadBounds();
+  const [lo, hi] = bounds[sectionState.axis] || [-50, 50];
+  const span = Math.max(hi - lo, 0.1);
+  const pad = Math.min(span * 0.02, 1.0);
+  const minVal = Number((lo - pad).toFixed(2));
+  const maxVal = Number((hi + pad).toFixed(2));
+  const stepVal = span < 10 ? 0.05 : (span < 100 ? 0.1 : 0.5);
+  slider.min = String(minVal);
+  slider.max = String(maxVal);
+  slider.step = String(stepVal);
+
+  const hasModel = Boolean(reviewModelA || reviewModelB);
+  if (hasModel && !sectionState.offsetInitialized) {
+    sectionState.offset_mm = Number(((lo + hi) / 2).toFixed(2));
+    sectionState.offsetInitialized = true;
+  }
+  slider.value = String(sectionState.offset_mm);
+  valueEl.textContent = `${Number(sectionState.offset_mm).toFixed(1)} mm`;
+  const op = sectionState.flip ? '≥' : '≤';
+  keptEl.textContent = `${sectionState.axis.toUpperCase()} ${op} ${Number(sectionState.offset_mm).toFixed(1)} mm`;
+
+  const spatialAvailable = !['agent-view', 'parts'].includes(currentMode);
+  const open = sectionState.enabled && spatialAvailable;
+  btn.setAttribute('aria-pressed', String(sectionState.enabled));
+  btn.setAttribute('aria-expanded', String(open));
+  panel.classList.toggle('open', open);
+  flipBtn.setAttribute('aria-pressed', String(sectionState.flip));
+  for (const axBtn of panel.querySelectorAll('[data-section-axis]')) {
+    const active = axBtn.dataset.sectionAxis === sectionState.axis;
+    axBtn.classList.toggle('active', active);
+    axBtn.setAttribute('aria-pressed', String(active));
+  }
+  updateTopbarMetrics();
+}
+
+function setSectionState(next = {}, { replace = false } = {}) {
+  if (!next || typeof next !== 'object') return;
+  const prevAxis = sectionState.axis;
+  if (replace) {
+    const nextEnabled = typeof next.enabled === 'boolean'
+      ? next.enabled
+      : Boolean(next.axis !== undefined || next.offset_mm !== undefined || next.flip !== undefined);
+    if (!nextEnabled) {
+      sectionState.enabled = false;
+      sectionState.axis = 'x';
+      sectionState.flip = false;
+      sectionState.offsetInitialized = false;
+    } else {
+      sectionState.enabled = true;
+      sectionState.axis = (typeof next.axis === 'string' && ['x', 'y', 'z'].includes(next.axis.toLowerCase()))
+        ? next.axis.toLowerCase()
+        : 'x';
+      sectionState.flip = typeof next.flip === 'boolean' ? next.flip : false;
+      if (typeof next.offset_mm === 'number' && Number.isFinite(next.offset_mm)) {
+        sectionState.offset_mm = next.offset_mm;
+        sectionState.offsetInitialized = true;
+      } else {
+        sectionState.offsetInitialized = false;
+      }
+    }
+  } else {
+    if (typeof next.axis === 'string' && ['x', 'y', 'z'].includes(next.axis.toLowerCase())) {
+      sectionState.axis = next.axis.toLowerCase();
+    }
+    if (typeof next.flip === 'boolean') {
+      sectionState.flip = next.flip;
+    }
+    if (typeof next.offset_mm === 'number' && Number.isFinite(next.offset_mm)) {
+      sectionState.offset_mm = next.offset_mm;
+      sectionState.offsetInitialized = true;
+    } else if (next.axis && next.axis.toLowerCase() !== prevAxis && next.offset_mm === undefined) {
+      const [lo, hi] = activeCadBounds()[sectionState.axis] || [-50, 50];
+      sectionState.offset_mm = Number(((lo + hi) / 2).toFixed(2));
+      sectionState.offsetInitialized = true;
+    }
+    if (typeof next.enabled === 'boolean') {
+      sectionState.enabled = next.enabled;
+      if (!next.enabled && next.offset_mm === undefined) {
+        sectionState.offsetInitialized = false;
+      }
+    }
+  }
+  const hasModel = Boolean(reviewModelA || reviewModelB);
+  if (sectionState.enabled && hasModel && !sectionState.offsetInitialized) {
+    const [lo, hi] = activeCadBounds()[sectionState.axis] || [-50, 50];
+    sectionState.offset_mm = Number(((lo + hi) / 2).toFixed(2));
+    sectionState.offsetInitialized = true;
+  }
+  updateSectionControlsUI();
+  syncSectionToScenes();
+  publishViewerDebugState();
+}
+
+document.getElementById('section-btn')?.addEventListener('click', () => {
+  if (sectionState.enabled) {
+    setSectionState({ enabled: false });
+  } else {
+    setAutoRotate(false);
+    setSectionState({ enabled: true });
+  }
+});
+document.getElementById('section-close-btn')?.addEventListener('click', () => {
+  setSectionState({ enabled: false });
+});
+document.getElementById('section-reset-btn')?.addEventListener('click', () => {
+  const [lo, hi] = activeCadBounds()[sectionState.axis] || [-50, 50];
+  setSectionState({
+    enabled: true,
+    offset_mm: Number(((lo + hi) / 2).toFixed(2)),
+    flip: false,
+  });
+});
+document.getElementById('section-flip-btn')?.addEventListener('click', () => {
+  setSectionState({ enabled: true, flip: !sectionState.flip });
+});
+document.getElementById('section-offset')?.addEventListener('input', e => {
+  const val = Number(e.target.value);
+  if (Number.isFinite(val)) {
+    setSectionState({ enabled: true, offset_mm: val });
+  }
+});
+for (const axBtn of document.querySelectorAll('#section-controls [data-section-axis]')) {
+  axBtn.addEventListener('click', () => {
+    setSectionState({ enabled: true, axis: axBtn.dataset.sectionAxis });
+  });
+}
+
 // Overlay mode UI wiring
-document.getElementById('opacity-a').addEventListener('input', e => { tintA.opacity = e.target.value / 100; });
-document.getElementById('opacity-b').addEventListener('input', e => { tintB.opacity = e.target.value / 100; });
-document.getElementById('visible-a').addEventListener('change', e => { if (overlayModelA) overlayModelA.visible = e.target.checked; });
-document.getElementById('visible-b').addEventListener('change', e => { if (overlayModelB) overlayModelB.visible = e.target.checked; });
+document.getElementById('opacity-a').addEventListener('input', e => {
+  tintA.opacity = e.target.value / 100;
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+    updateCommentPins();
+  }
+});
+document.getElementById('opacity-b').addEventListener('input', e => {
+  tintB.opacity = e.target.value / 100;
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+    updateCommentPins();
+  }
+});
+document.getElementById('visible-a').addEventListener('change', e => {
+  if (overlayModelA) overlayModelA.visible = e.target.checked;
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+    updateCommentPins();
+  }
+});
+document.getElementById('visible-b').addEventListener('change', e => {
+  if (overlayModelB) overlayModelB.visible = e.target.checked;
+  if (currentMode === 'overlay') {
+    syncOverlayPinTargetUI();
+    updateCommentPins();
+  }
+});
 
 // Pause/play
 const pauseBtn = document.getElementById('pause-btn');
@@ -3708,6 +4894,7 @@ def _render_unified(
     review=None,
     part_review=None,
     viewer_context=None,
+    viewer_config=None,
     previous_parts=None,
 ):
     """Write a unified viewer HTML embedding the given artifacts.
@@ -3740,6 +4927,7 @@ def _render_unified(
         "__REVIEW_JSON__": json.dumps(review).replace("</", "<\\/") if review else "null",
         "__PART_REVIEW_JSON__": json.dumps(part_review) if part_review else "null",
         "__VIEWER_CONTEXT_JSON__": json.dumps(viewer_context or {}),
+        "__VIEWER_CONFIG_JSON__": json.dumps(viewer_config).replace("</", "<\\/") if viewer_config else "null",
         "__COMMENT_PARTS_JSON__": json.dumps([
             {k: p[k] for k in ("id", "name") if k in p} for p in (previous_parts or [])
         ]),
@@ -3762,6 +4950,7 @@ def _render_single(
     diff_overlay_png=None,
     diff_volume_png=None,
     viewer_context=None,
+    viewer_config=None,
 ):
     """Write single-model viewer HTML. Returns (html_path, url)."""
     html_path = derived_dir("view", glb_path) / f"{glb_path.stem}_viewer.html"
@@ -3782,6 +4971,7 @@ def _render_single(
         groups=groups,
         review=review,
         viewer_context=viewer_context,
+        viewer_config=viewer_config,
     )
     return html_path, html_path.as_uri()
 
@@ -3799,6 +4989,7 @@ def _render_diff(
     groups=None,
     previous_parts=None,
     viewer_context=None,
+    viewer_config=None,
     label_a=None,
     label_b=None,
 ):
@@ -3826,6 +5017,7 @@ def _render_diff(
         groups=groups,
         review=review,
         viewer_context=viewer_context,
+        viewer_config=viewer_config,
         previous_parts=previous_parts,
     )
     return html_path, html_path.as_uri(), mode
@@ -4020,8 +5212,68 @@ def _build_review_payload(file_str, *, include_measure=False, spec_file=None, in
     "spec_file",
     help="Run check-spec with this JSON spec and open the viewer in Spec check mode.",
 )
+@click.option(
+    "--mode",
+    "viewer_mode",
+    type=click.Choice(["single-a", "single-b", "side-by-side", "overlay", "agent-view", "parts", "spec"]),
+    default=None,
+    help="Initial viewer mode override.",
+)
+@click.option(
+    "--camera",
+    "camera_preset",
+    type=click.Choice(["iso", "top", "bottom", "front", "back", "left", "right", "lower_iso"]),
+    default=None,
+    help="Initial camera preset.",
+)
+@click.option("--isolate", "isolate_ids", multiple=True, help="Part id to isolate in the viewer.")
+@click.option("--hide", "hide_ids", multiple=True, help="Part id to hide in the viewer.")
+@click.option("--focus", "focus_id", default=None, help="Part id to focus the camera on.")
+@click.option("--isolate-group", "isolate_group_ids", multiple=True, help="Group id to isolate in the viewer.")
+@click.option("--hide-group", "hide_group_ids", multiple=True, help="Group id to hide in the viewer.")
+@click.option("--focus-group", "focus_group_id", default=None, help="Group id to focus the camera on.")
+@click.option("--ghost-rest/--no-ghost-rest", default=None, help="Make non-selected parts transparent.")
+@click.option("--comments-open/--comments-closed", default=None, help="Open or close the comments panel.")
+@click.option("--spec-open/--spec-closed", default=None, help="Open or close the spec/validation panel.")
+@click.option(
+    "--section",
+    "section_spec",
+    default=None,
+    help="Initial cutaway plane: X|Y|Z[=OFFSET_MM] (default midpoint), '-x=5' to flip, or 'off'.",
+)
+@click.option("--section-flip/--no-section-flip", default=None, help="Flip the kept side of the interactive section plane.")
+@click.option("--label", "handoff_label", default=None, help="Short handoff banner label.")
+@click.option("--note", "handoff_note", default=None, help="Human-facing note explaining what to inspect.")
+@click.option("--entity-id", "entity_ids", multiple=True, help="Selected geometry entity ID to carry into handoff context.")
+@click.option("--config-json", default=None, help="Declarative ViewerConfig JSON object.")
+@click.option("--open/--no-open", "open_browser", default=True, help="Open or reuse the live browser tab.")
 @project_options
-def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
+def view(
+    file,
+    file_b,
+    overlay,
+    with_measure,
+    spec_file,
+    with_validation=False,
+    viewer_mode=None,
+    camera_preset=None,
+    isolate_ids=(),
+    hide_ids=(),
+    focus_id=None,
+    isolate_group_ids=(),
+    hide_group_ids=(),
+    focus_group_id=None,
+    ghost_rest=None,
+    comments_open=None,
+    spec_open=None,
+    section_spec=None,
+    section_flip=None,
+    handoff_label=None,
+    handoff_note=None,
+    entity_ids=(),
+    config_json=None,
+    open_browser=True,
+):
     """Open a GLB, STEP, or retained revision in the canonical live viewer.
 
     Routes through the local loopback HTTP viewer service with persistent
@@ -4033,6 +5285,36 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
     With two files: diff view (side-by-side by default, or --overlay for tinted overlay).
     A retained revision opens its diagnostic geometry and pinned check receipt.
     """
+    from agentcad.viewer_config import build_viewer_config
+
+    try:
+        viewer_config = build_viewer_config(
+            config_json=config_json,
+            mode=viewer_mode,
+            camera_preset=camera_preset,
+            isolate_ids=isolate_ids,
+            hide_ids=hide_ids,
+            focus_id=focus_id,
+            isolate_group_ids=isolate_group_ids,
+            hide_group_ids=hide_group_ids,
+            focus_group_id=focus_group_id,
+            ghost_rest=ghost_rest,
+            comments_open=comments_open,
+            spec_open=spec_open,
+            section_spec=section_spec,
+            section_flip=section_flip,
+            label=handoff_label,
+            note=handoff_note,
+            entity_ids=entity_ids,
+        )
+    except ValueError as exc:
+        _error(str(exc))
+
+    selected_entity_ids = (
+        list((viewer_config.get("handoff") or {}).get("selected_entity_ids") or [])
+        if viewer_config
+        else []
+    )
     retained_review = None
     revision_id = None
     if file.startswith("r_") and not Path(file).exists():
@@ -4045,14 +5327,21 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
         revision_id = file
         if not with_measure and not with_validation:
             try:
-                from agentcad.working_viewer import prepare, reference
+                from agentcad.working_viewer import prepare, reference, set_revision_viewer_config
                 item = prepare(store.root, revision_id, ensure_live_url=True)
                 if item is None:
                     _error("This revision has no renderable geometry. Inspect its retained source and diagnostics; no older model was substituted.")
-                project = reference(store.root, revision_id, open_browser=True, pinned=True)
+                set_revision_viewer_config(store.root, revision_id, viewer_config)
+                project = reference(
+                    store.root,
+                    revision_id,
+                    open_browser=open_browser,
+                    pinned=True,
+                    ensure_live=True,
+                )
                 html = store.root / item["html"]
                 canonical_url = project.get("url") or html.as_uri()
-                click.echo(json.dumps({
+                retained_response = {
                     "command": "view",
                     "status": "success",
                     "mode": "checks",
@@ -4063,13 +5352,19 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
                     "project_viewer": project,
                     "viewer_capabilities": viewer_capabilities(project, has_review=True),
                     "context": viewer_handoff_context(
-                        layout, revision_id=revision_id, label=item.get("label")
+                        layout,
+                        revision_id=revision_id,
+                        label=item.get("label"),
+                        selected_ids=selected_entity_ids or None,
                     ),
                     "revision_id": revision_id,
                     "receipt": store.read_checks(revision_id)["receipt_path"],
                     "review": True,
                     "current_advanced": False,
-                }))
+                }
+                if viewer_config is not None:
+                    retained_response["viewer_config"] = viewer_config
+                click.echo(json.dumps(retained_response))
                 return
             except (OSError, ValueError, RuntimeError) as exc:
                 _error(str(exc))
@@ -4148,22 +5443,26 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
             diff_overlay_png=recorded["diff_overlay_png"] if recorded else None,
             diff_volume_png=recorded["diff_volume_png"] if recorded else None,
             viewer_context=viewer_context,
+            viewer_config=viewer_config,
         )
+        single_metadata = {
+            "version": recorded["version"] if recorded else None,
+            "revision_id": revision_id if retained_review else None,
+            "source": source_display,
+        }
+        if viewer_config is not None:
+            single_metadata["viewer_config"] = viewer_config
         project_viewer = live.handoff_view(
             layout.build_root,
             html_path,
             label=label_a,
             kind="view",
             view_id=view_id,
-            metadata={
-                "version": recorded["version"] if recorded else None,
-                "revision_id": revision_id if retained_review else None,
-                "source": source_display,
-            },
-            open_browser=True,
+            metadata=single_metadata,
+            open_browser=open_browser,
         )
         canonical_url = project_viewer.get("url")
-        if not canonical_url:
+        if open_browser and not canonical_url:
             _open_browser(snapshot_url)
         response = {
             "command": "view",
@@ -4185,8 +5484,11 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
                 revision_id=revision_id if retained_review else None,
                 label=label_a,
                 source=source_display,
+                selected_ids=selected_entity_ids or None,
             ),
         }
+        if viewer_config is not None:
+            response["viewer_config"] = viewer_config
         if auto_initialized:
             response["project_initialized"] = True
         if review:
@@ -4324,21 +5626,25 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
             groups=recorded_b["groups"] if recorded_b else None,
             previous_parts=recorded_a["parts"] if recorded_a else None,
             viewer_context=diff_context,
+            viewer_config=viewer_config,
             label_a=label_a,
             label_b=label_b,
         )
 
+    diff_metadata = {"mode": mode, "source_a": source_a, "source_b": source_b}
+    if viewer_config is not None:
+        diff_metadata["viewer_config"] = viewer_config
     project_viewer = live.handoff_view(
         layout.build_root,
         html_path,
         label=f"{label_a} vs {label_b}",
         kind="diff",
         view_id=view_id,
-        metadata={"mode": mode, "source_a": source_a, "source_b": source_b},
-        open_browser=True,
+        metadata=diff_metadata,
+        open_browser=open_browser,
     )
     canonical_url = project_viewer.get("url")
-    if not canonical_url:
+    if open_browser and not canonical_url:
         _open_browser(snapshot_url)
 
     response = {
@@ -4362,9 +5668,12 @@ def view(file, file_b, overlay, with_measure, spec_file, with_validation=False):
             layout,
             version=recorded_b["version"] if recorded_b else None,
             label=f"{label_a} vs {label_b}",
+            selected_ids=selected_entity_ids or None,
         ),
         "comparison_phases": phase_recorder.entries,
     }
+    if viewer_config is not None:
+        response["viewer_config"] = viewer_config
     if auto_initialized:
         response["project_initialized"] = True
     if review:

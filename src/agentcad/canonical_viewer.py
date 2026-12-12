@@ -184,6 +184,7 @@ def viewer_capabilities(
     return {
         "canonical": live_ok,
         "live_updates": live_ok,
+        "configurable": live_ok,
         "comments_enabled": bool(
             live_ok and project_viewer.get("comments_enabled", True)
         ),

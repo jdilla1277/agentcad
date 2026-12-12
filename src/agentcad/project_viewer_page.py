@@ -127,6 +127,8 @@ const snapshot = document.querySelector('#snapshot');
 const client = crypto.randomUUID();
 let current = null, pending = null, latestState = null, reconnecting = false;
 let restoreWarning = '';
+let lastAppliedConfigNonce = null;
+let lastAppliedResetNonce = undefined;
 let pinnedRevision = new URL(location.href).searchParams.get('revision');
 let pinnedView = new URL(location.href).searchParams.get('view');
 let pinnedVersion = new URL(location.href).searchParams.get('version');
@@ -286,11 +288,44 @@ function load(latest) {
   element.src = latest.artifact + '?live=1';
   frames.appendChild(element);
 }
+function maybeApplyViewerConfig() {
+  if (!current || pending) return;
+  const cfg = latestState?.viewer_config;
+  const resetNonce = latestState?.viewer_config_reset_nonce || null;
+  if (lastAppliedResetNonce === undefined) {
+    lastAppliedResetNonce = resetNonce;
+  }
+  if (!cfg || !cfg.config_nonce) {
+    const freshReset = Boolean(resetNonce && resetNonce !== lastAppliedResetNonce);
+    if (lastAppliedConfigNonce !== null || freshReset) {
+      send(current, 'agentcad:configure', {config: null, reset: true});
+    }
+    return;
+  }
+  if (cfg.config_nonce === lastAppliedConfigNonce) return;
+  send(current, 'agentcad:configure', {config: cfg, reset: false});
+}
 window.addEventListener('message', event => {
-  if (event.origin !== location.origin || !pending) return;
+  if (event.origin !== location.origin) return;
   const data = event.data || {};
-  const fromPending = event.source === pending.element.contentWindow;
   const fromCurrent = current && event.source === current.element.contentWindow;
+  if (fromCurrent && data.type === 'agentcad:configured') {
+    if (data.busy) {
+      restoreWarning = ' — ' + (data.busyReason || 'Finish current action to apply viewer update');
+      showStatus(); return;
+    }
+    lastAppliedConfigNonce = data.reset
+      ? null
+      : (data.nonce || latestState?.viewer_config?.config_nonce || lastAppliedConfigNonce);
+    if (data.reset) {
+      lastAppliedResetNonce = latestState?.viewer_config_reset_nonce || null;
+    }
+    restoreWarning = Array.isArray(data.warnings) && data.warnings.length ? ' — ' + data.warnings[0] : '';
+    showStatus();
+    return;
+  }
+  if (!pending) return;
+  const fromPending = event.source === pending.element.contentWindow;
   if (fromPending && data.type === 'agentcad:ready') {
     pending.ready = true;
     clearTimeout(pending.timer);
@@ -312,8 +347,14 @@ window.addEventListener('message', event => {
     current.element.classList.remove('pending');
     if (old) old.element.remove();
     snapshot.href = current.artifact; snapshot.hidden = false;
+    if (current.viewer_config?.config_nonce) {
+      lastAppliedConfigNonce = current.viewer_config.config_nonce;
+    } else if (!latestState?.viewer_config) {
+      lastAppliedConfigNonce = null;
+    }
     restoreWarning = data.fallback ? ' — Previous mode unavailable; showing current model' : '';
     showStatus();
+    maybeApplyViewerConfig();
   } else if (fromPending && data.type === 'agentcad:load-error') {
     discardPending(' — Preview did not load; keeping last good model');
   }
@@ -336,6 +377,7 @@ async function poll() {
     if (pending && latest && pending.artifact !== latest.artifact) discardPending('');
     if (latest && latest.artifact !== current?.artifact && !pending) load(latest);
     else if (pending?.ready && current) send(current, 'agentcad:capture');
+    else maybeApplyViewerConfig();
   } catch (_) { reconnecting = true; }
   showStatus();
   setTimeout(poll, document.hidden ? 10000 : 1000);

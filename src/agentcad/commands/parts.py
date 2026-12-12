@@ -291,6 +291,22 @@ def show_part(ref, part_id):
     default=None,
     help="Optional human-facing note explaining what to inspect.",
 )
+@click.option(
+    "--camera",
+    "camera_preset",
+    type=click.Choice(["iso", "top", "bottom", "front", "back", "left", "right", "lower_iso"]),
+    default=None,
+    help="Initial camera preset for the part review handoff.",
+)
+@click.option("--comments-open/--comments-closed", default=None, help="Open or close the comments panel.")
+@click.option(
+    "--section",
+    "section_spec",
+    default=None,
+    help="Initial cutaway plane: X|Y|Z[=OFFSET_MM] (default midpoint), '-x=5' to flip, or 'off'.",
+)
+@click.option("--section-flip/--no-section-flip", default=None, help="Flip the kept side of the interactive section plane.")
+@click.option("--config-json", default=None, help="Optional declarative ViewerConfig JSON overrides.")
 @click.option("--open/--no-open", "open_browser", default=True, help="Open the generated viewer in a browser.")
 def view_parts(
     ref,
@@ -303,6 +319,11 @@ def view_parts(
     focus_group_id,
     review_label,
     note,
+    camera_preset,
+    comments_open,
+    section_spec,
+    section_flip,
+    config_json,
     open_browser,
 ):
     """Open a focused part review handoff in the canonical live viewer.
@@ -412,6 +433,27 @@ def view_parts(
         viewer_handoff_context,
     )
     from agentcad.commands.view import _open_browser, _render_unified
+    from agentcad.viewer_config import build_viewer_config
+
+    try:
+        viewer_config = build_viewer_config(
+            config_json=config_json,
+            camera_preset=camera_preset,
+            isolate_ids=isolate_ids,
+            hide_ids=hide_ids,
+            focus_id=effective_focus_id,
+            isolate_group_ids=isolate_group_ids,
+            hide_group_ids=hide_group_ids,
+            focus_group_id=focus_group_id,
+            ghost_rest=ghost_rest,
+            comments_open=comments_open,
+            section_spec=section_spec,
+            section_flip=section_flip,
+            label=review_label,
+            note=note,
+        )
+    except ValueError as exc:
+        _emit_error(str(exc), ref=ref)
 
     layout = get_project()
     version_dir = layout.version_dir(version_entry)
@@ -461,16 +503,20 @@ def view_parts(
             models={"a": {"version": version_num, "label": version_label}},
             ensure_live_url=True,
         ),
+        viewer_config=viewer_config,
     )
 
     snapshot_url = html_path.as_uri()
+    parts_metadata = {"version": version_num, "version_label": version_label}
+    if viewer_config is not None:
+        parts_metadata["viewer_config"] = viewer_config
     project_viewer = live.handoff_view(
         layout.build_root,
         html_path,
         label=viewer_label,
         kind="parts_view",
         view_id=view_id,
-        metadata={"version": version_num, "version_label": version_label},
+        metadata=parts_metadata,
         open_browser=open_browser,
     )
     canonical_url = project_viewer.get("url")
@@ -519,6 +565,7 @@ def view_parts(
             )),
         ),
         "part_review": review_state,
+        "viewer_config": viewer_config,
         "handoff": {
             "kind": "temporary_part_review",
             "label": review_label,

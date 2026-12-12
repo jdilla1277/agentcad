@@ -192,9 +192,10 @@ COMMAND REFERENCE: CREATE AND IMPORT
     automatic prior-version comparison without disabling explicit diff commands.
 
 COMMAND REFERENCE: RENDER, EXPORT, AND REVIEW
-  agentcad viewer [open|status|stop]
-    Open the live project (default), inspect the local service, or stop it.
-    Its URL survives service restarts; the next viewed build starts it again.
+  agentcad viewer [open|configure|status|stop]
+    Open or configure the live project (default: open), inspect the local
+    service, or stop it. Its URL survives service restarts; the next viewed
+    build starts it again.
 
   agentcad render STEP --view SPEC [OPTIONS]
     Render PNGs after a run. SPEC accepts named views, `all`, custom

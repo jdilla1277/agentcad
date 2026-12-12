@@ -437,6 +437,7 @@ def _add_visual_response(
         resolve_recorded_version_assets,
         validate_project_for_view,
         viewer_capabilities,
+        viewer_handoff_context,
     )
     from agentcad.commands.view import (
         _open_browser,
@@ -599,6 +600,11 @@ def _add_visual_response(
             has_b=True,
             has_parts=bool(recorded_b and recorded_b.get("parts")),
             has_agent_view=bool(png_path or overlay_png_path or volume_png_path),
+        ),
+        "context": viewer_handoff_context(
+            layout,
+            version=recorded_b["version"] if recorded_b else None,
+            label=diff_label,
         ),
     }
 

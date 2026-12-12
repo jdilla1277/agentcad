@@ -264,6 +264,16 @@ def _clear_validation_timeout(previous_state) -> None:
         "closed shells, and a manifold mesh; 'kernel' reports the kernel check alone."
     ),
 )
+@click.option(
+    "--cavity",
+    "with_cavity",
+    is_flag=True,
+    default=False,
+    help=(
+        "Measure saved-geometry cavity/hollowness facts (internal void shells, "
+        "underside closure, center headroom, wall thicknesses) directly from B-rep."
+    ),
+)
 @click.option("--no-daemon", is_flag=True, default=False, help="Skip daemon routing for this run, even if a daemon is running. Useful for debugging.")
 @inspect_option
 @search_option
@@ -301,6 +311,7 @@ def inspect_cmd(
     validate_only,
     validation_timeout,
     validation_profile,
+    with_cavity,
     no_daemon,
 ):
     """Inspect any file. STEP/BREP get a full topology report; other formats
@@ -315,7 +326,7 @@ def inspect_cmd(
     search_controls = dict(query=query, search_snapshot=search_snapshot, cursor=cursor,
                            search_id=search_id, page_size=page_size, search_images=search_images)
     if search_requested(search_controls):
-        if (entity_id or with_image or with_report or with_ids or with_summary or validate_only or isolate
+        if (entity_id or with_image or with_report or with_ids or with_summary or with_cavity or validate_only or isolate
                 or background or wait_timeout is not None or job_id or job_action or response_snapshot
                 or artifact is not None or artifact_offset or artifact_bytes != 3072 or artifact_sha256
                 or artifact_expires_at or max_images != 9 or no_limit or id_limit != DEFAULT_ID_LIMIT):
@@ -344,7 +355,7 @@ def inspect_cmd(
     if artifact is None and (artifact_offset or artifact_bytes != 3072 or artifact_sha256 is not None or artifact_expires_at is not None):
         raise click.UsageError("--artifact-offset, --artifact-bytes, --artifact-sha256 and --artifact-expires-at require --artifact.")
     if artifact is not None:
-        if (entity_id or with_image or with_report or with_ids or with_summary or validate_only
+        if (entity_id or with_image or with_report or with_ids or with_summary or with_cavity or validate_only
                 or isolate or background or wait_timeout is not None or job_id or job_action or response_snapshot
                 or no_images or max_images != 9 or text_budget != 2000 or no_limit or id_limit != DEFAULT_ID_LIMIT):
             raise click.UsageError("--artifact reads saved bytes; omit geometry, report, image and job controls.")
@@ -370,24 +381,24 @@ def inspect_cmd(
             other_options=[
                 flag for flag, used in (
                     ("--isolate", isolate), ("--report", with_report), ("--ids", with_ids),
-                    ("--summary", with_summary), ("--validate-only", validate_only),
+                    ("--summary", with_summary), ("--cavity", with_cavity), ("--validate-only", validate_only),
                     ("--no-images", no_images), ("--background", background),
                     ("--job", job_id), ("--response-snapshot", response_snapshot),
                 ) if used
             ],
         )
         return
-    if validate_only and (with_ids or with_summary):
+    if validate_only and (with_ids or with_summary or with_cavity):
         raise click.UsageError(
-            "--validate-only cannot be combined with --ids or --summary; "
-            "remove --validate-only to request deep feature extraction."
+            "--validate-only cannot be combined with --ids, --summary, or --cavity; "
+            "remove --validate-only to request deep feature or cavity extraction."
         )
-    if (entity_id or with_image) and (with_ids or with_summary or validate_only):
-        raise click.UsageError("--id/--image cannot be combined with --ids, --summary, or --validate-only.")
+    if (entity_id or with_image) and (with_ids or with_summary or validate_only or with_cavity):
+        raise click.UsageError("--id/--image cannot be combined with --ids, --summary, --cavity, or --validate-only.")
     if isolate and not (entity_id and with_image):
         raise click.UsageError("--isolate requires --id and --image.")
-    if with_report and (entity_id or with_image or with_ids or with_summary or validate_only or isolate):
-        raise click.UsageError("--report cannot be combined with --id, --image, --ids, --summary, or --validate-only.")
+    if with_report and (entity_id or with_image or with_ids or with_summary or validate_only or isolate or with_cavity):
+        raise click.UsageError("--report cannot be combined with --id, --image, --ids, --summary, --cavity, or --validate-only.")
     if not with_report and (no_images or max_images != 9 or text_budget != 2000):
         raise click.UsageError("--no-images, --max-images and --text-budget require --report.")
     if not with_report and (background or wait_timeout is not None or job_id or job_action):
@@ -440,6 +451,8 @@ def inspect_cmd(
         argv.append("--ids")
     if with_summary:
         argv.append("--summary")
+    if with_cavity:
+        argv.append("--cavity")
     if id_limit != DEFAULT_ID_LIMIT:
         argv.extend(["--limit", str(id_limit)])
     if no_limit:
@@ -496,6 +509,14 @@ def inspect_cmd(
         except ValueError as exc:
             _emit({"command": "inspect", "status": "error", "message": str(exc)}, exit_code=1)
             return
+        from agentcad.canonical_viewer import resolve_recorded_version_assets, viewer_handoff_context
+
+        layout = get_project()
+        recorded = resolve_recorded_version_assets(layout, file)
+        resolved_source = layout.response_path(Path(file))
+        view_action = f"agentcad view {shlex.quote(file)}" + (f" --entity-id {shlex.quote(entity_id)}" if entity_id else "")
+        if layout.configured:
+            view_action += " --build-dir " + shlex.quote(str(layout.build_root))
         payload = {
             "command": "inspect", "status": "success",
             "geometry_manifest": summary(file, saved), "entity": selected,
@@ -503,6 +524,25 @@ def inspect_cmd(
                 "backend": "build123d",
                 "call": f"geometry.pick_{selected['kind']}({entity_id!r})",
             } if selected and selected["kind"] in ("face", "edge") and len(selected["occurrence_ids"]) <= 1 else None,
+            "context": viewer_handoff_context(
+                layout,
+                version=recorded["version"] if recorded else None,
+                label=recorded["label"] if recorded else None,
+                source=resolved_source,
+                selected_ids=[entity_id] if entity_id else None,
+            ),
+            "viewer_handoff": {
+                "command": view_action,
+                "mcp": {
+                    "tool": "view",
+                    "arguments": {
+                        "file": resolved_source,
+                        "cwd": str(layout.project_root),
+                        **({"config": {"handoff": {"selected_entity_ids": [entity_id]}}} if entity_id else {}),
+                        **({"build_dir": str(layout.build_root)} if layout.configured else {}),
+                    },
+                },
+            },
             "next_actions": ["agentcad docs editing — load this baseline with load_geometry; part/occurrence records link to their members"],
         }
         image_action = f"agentcad inspect {shlex.quote(file)}" + (f" --id {entity_id}" if entity_id else "") + " --image"
@@ -657,6 +697,7 @@ def inspect_cmd(
             detection,
             with_ids=with_ids,
             with_summary=with_summary,
+            with_cavity=with_cavity,
             id_limit=None if no_limit else id_limit,
             validate_only=validate_only,
             validation_timeout=(
@@ -774,6 +815,7 @@ def _inspect_tier0(
     *,
     with_ids: bool = False,
     with_summary: bool = False,
+    with_cavity: bool = False,
     id_limit: int | None = DEFAULT_ID_LIMIT,
     validate_only: bool = False,
     validation_timeout: float | None = DEFAULT_VALIDATION_TIMEOUT_S,
@@ -790,6 +832,7 @@ def _inspect_tier0(
             detection,
             with_ids=with_ids,
             with_summary=with_summary,
+            with_cavity=with_cavity,
             id_limit=id_limit,
             validate_only=validate_only,
             tracker=tracker,
@@ -862,6 +905,7 @@ def _inspect_tier0_impl(
     *,
     with_ids: bool,
     with_summary: bool,
+    with_cavity: bool,
     id_limit: int | None,
     validate_only: bool,
     tracker: _ValidationPhaseTracker,
@@ -1059,6 +1103,18 @@ def _inspect_tier0_impl(
             "boolean/fillet edits on this input",
         ]
 
+    if with_cavity:
+        from agentcad.section import analyze_cavity_evidence
+
+        cavity = analyze_cavity_evidence(topo_shape)
+        payload["cavity_evidence"] = cavity
+        mid_x = round((cavity["measured_facts"]["bbox_mm"]["x"][0] + cavity["measured_facts"]["bbox_mm"]["x"][1]) / 2.0, 3)
+        payload["next_actions"] = [
+            f"agentcad render {command_path} --view iso,bottom,lower_iso --section x={mid_x:g} — render B-rep cutaway and underside evidence",
+            f"agentcad view {command_path} --section x={mid_x:g} --camera lower_iso — open sliced in the canonical live 3D viewer",
+            *(payload.get("next_actions") or []),
+        ]
+
     notes = _compute_notes(payload)
     if with_ids or with_summary:
         # ID-stability caveat — load-bearing for the addressability flow.
@@ -1074,6 +1130,16 @@ def _inspect_tier0_impl(
     if notes:
         payload["notes"] = notes
 
+    from agentcad.canonical_viewer import resolve_recorded_version_assets, viewer_handoff_context
+
+    layout = get_project()
+    recorded = resolve_recorded_version_assets(layout, file_path)
+    payload["context"] = viewer_handoff_context(
+        layout,
+        version=recorded["version"] if recorded else None,
+        label=recorded["label"] if recorded else None,
+        source=layout.response_path(Path(file_path)),
+    )
     payload["validation_phases"] = tracker.entries
 
     _emit(payload, exit_code=0)
@@ -1223,6 +1289,14 @@ def _compute_notes(payload: dict) -> list:
                 "meshes as a closed manifold, so free_edge_count > 0 here counts "
                 "seam edges or shared-edge bookkeeping, not holes."
             )
+    if (payload.get("solid_count") or 0) >= 1 and (payload.get("shell_count") or 0) > payload["solid_count"]:
+        extra_shells = payload["shell_count"] - payload["solid_count"]
+        notes.append(
+            f"{payload['shell_count']} shells across {payload['solid_count']} solid(s) "
+            f"({extra_shells} inner shell(s)): indicates a sealed internal void. "
+            "Run `agentcad inspect <file> --cavity` or `agentcad render <file> --view iso,bottom,lower_iso --section x` "
+            "to inspect whether a bottom/outer face closes the cavity."
+        )
     if payload.get("is_valid") and (payload.get("solid_count") or 0) > 1:
         notes.append(
             f"{payload['solid_count']} separate closed solids: deliverable, but "

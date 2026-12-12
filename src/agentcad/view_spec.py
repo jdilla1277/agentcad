@@ -1,7 +1,7 @@
 """View names and camera-angle parsing without importing the CAD renderer."""
 
 ALL_VIEWS = ["front", "right", "top", "iso"]
-NAMED_VIEWS = {"front", "back", "left", "right", "top", "bottom", "iso"}
+NAMED_VIEWS = {"front", "back", "left", "right", "top", "bottom", "iso", "lower_iso"}
 
 
 def parse_view_spec(spec):
