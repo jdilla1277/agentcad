@@ -12,6 +12,7 @@ from agentcad.commands._daemon_routing import (
 )
 from agentcad.commands._input_recovery import missing_step_payload
 from agentcad.view_spec import parse_view_spec
+from agentcad.viewer_config import parse_section_spec
 
 MAX_RENDER_DIMENSION = 8192
 MAX_RENDER_PIXELS = 32_000_000
@@ -82,9 +83,37 @@ def _parse_size(_ctx, _param, value):
 @click.option("--focus", default=None, help="Camera target point 'x,y,z'.")
 @click.option("--no-fit", is_flag=True, default=False, help="Skip FitAll (requires --focus).")
 @click.option("--highlight", type=click.Choice(["validation"]), help="Highlight validation failures in red.")
+@click.option(
+    "--section",
+    "section_spec",
+    default=None,
+    help=(
+        "Slice with an OCCT B-rep cutaway plane: X|Y|Z[=OFFSET_MM] (default midpoint), "
+        "optional leading '-' flips kept side (e.g. 'x', 'x=0', '-y=10')."
+    ),
+)
+@click.option(
+    "--section-flip",
+    is_flag=True,
+    default=False,
+    help="Flip the kept half-space of --section (keep coord >= offset instead of <= offset).",
+)
 @click.option("--no-daemon", is_flag=True, default=False, help="Skip daemon routing for this run, even if a daemon is running. Useful for debugging.")
 @project_options
-def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, highlight=None):
+def render(
+    step_file,
+    view,
+    zoom,
+    size,
+    msaa,
+    name,
+    focus,
+    no_fit,
+    no_daemon,
+    highlight=None,
+    section_spec=None,
+    section_flip=False,
+):
     """Render PNG views of an existing STEP file."""
     if msaa and size[0] * size[1] > MAX_ANTIALIASED_PIXELS:
         raise click.BadParameter(
@@ -101,6 +130,13 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
         view_specs = parse_view_spec(view)
         if name and len(view_specs) > 1:
             raise ValueError("--name cannot be used with multiple views")
+        parsed_section = None
+        if section_spec is not None:
+            parsed_section = parse_section_spec(section_spec, flip=True if section_flip else None)
+            if not parsed_section.get("enabled"):
+                raise ValueError("--section for render requires an axis such as 'x', 'y=0', or 'z=10'.")
+        elif section_flip:
+            raise ValueError("--section-flip requires --section")
     except ValueError as exc:
         click.echo(json.dumps({
             "command": "render", "status": "error", "message": str(exc),
@@ -116,7 +152,9 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
         click.echo(json.dumps(missing_step_payload("render", step_file, {
             "--view": view, "--zoom": zoom, "--size": f"{size[0]}x{size[1]}",
             "--msaa": msaa, "--name": name, "--focus": focus,
-            "--no-fit": no_fit, "--highlight": highlight, "--no-daemon": no_daemon,
+            "--no-fit": no_fit, "--highlight": highlight,
+            "--section": section_spec, "--section-flip": section_flip,
+            "--no-daemon": no_daemon,
         })))
         sys.exit(1)
 
@@ -124,6 +162,10 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
     argv = ["render", step_file, "--view", view]
     if highlight:
         argv.extend(["--highlight", highlight])
+    if section_spec:
+        argv.extend(["--section", section_spec])
+    if section_flip:
+        argv.append("--section-flip")
     if zoom != 1.0:
         argv.extend(["--zoom", str(zoom)])
     if size != (800, 600):
@@ -169,6 +211,8 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
         sys.exit(1)
 
     validation = None
+    section_meta = None
+    cavity_evidence = None
     render_options = {}
     if highlight:
         from agentcad.validation import validate_shape
@@ -179,6 +223,39 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
         output_dir = output_dir / "validation"
         output_dir.mkdir(parents=True, exist_ok=True)
 
+    render_shape_target = shape
+    section_prefix = ""
+    if parsed_section is not None:
+        from agentcad.section import analyze_cavity_evidence, cut_shape_by_section
+
+        try:
+            cut_result = cut_shape_by_section(
+                shape,
+                axis=parsed_section["axis"],
+                offset_mm=parsed_section.get("offset_mm"),
+                flip=bool(parsed_section.get("flip", False)),
+            )
+            cavity_evidence = analyze_cavity_evidence(shape)
+        except (ValueError, RuntimeError) as exc:
+            click.echo(json.dumps({
+                "command": "render",
+                "status": "error",
+                "message": str(exc),
+                "next_actions": ["agentcad render --help"],
+            }))
+            sys.exit(1)
+        render_shape_target = cut_result["shape"]
+        section_meta = cut_result["metadata"]
+        render_options["section_cap_shape"] = cut_result["cap_shape"]
+        render_options["show_edges"] = True
+        # Preserve ordinary renders when requesting a cutaway variant.
+        output_dir = output_dir / "sections"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        off_str = str(section_meta["offset_mm"]).replace("-", "m").replace(".", "p")
+        flip_tag = "_flip" if section_meta["flip"] else ""
+        stem_prefix = "" if _is_version_dir(parent_dir) else f"{step_path.stem}_"
+        section_prefix = f"{stem_prefix}section_{section_meta['axis']}_{off_str}{flip_tag}_"
+
     # Render each view
     renders = {}
     try:
@@ -188,12 +265,12 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
                     filename = f"{name}.png"
                     key = name
                 else:
-                    filename = f"{spec_value}.png"
+                    filename = f"{section_prefix}{spec_value}.png"
                     key = spec_value
                 out_path = output_dir / filename
                 if get_project().configured:
                     out_path = get_project().artifact_path(out_path)
-                render_shape(shape, spec_value, out_path, width=width, height=height,
+                render_shape(render_shape_target, spec_value, out_path, width=width, height=height,
                              zoom=zoom, focus=focus_point, fit=fit, msaa=msaa, **render_options)
                 renders[key] = str(out_path)
             elif spec_type == "custom":
@@ -203,11 +280,11 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
                     key = name
                 else:
                     key = _format_custom_angle_name(azimuth, elevation)
-                    filename = f"{key}.png"
+                    filename = f"{section_prefix}{key}.png"
                 out_path = output_dir / filename
                 if get_project().configured:
                     out_path = get_project().artifact_path(out_path)
-                render_shape_custom(shape, azimuth, elevation, out_path,
+                render_shape_custom(render_shape_target, azimuth, elevation, out_path,
                                     width=width, height=height, zoom=zoom,
                                     focus=focus_point, fit=fit, msaa=msaa, **render_options)
                 renders[key] = str(out_path)
@@ -225,7 +302,7 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
         sys.exit(1)
 
     # Update meta.json if in a version directory
-    if _is_version_dir(parent_dir) and not highlight:
+    if _is_version_dir(parent_dir) and not highlight and not section_meta:
         meta_path = parent_dir / "meta.json"
         meta = json.loads(meta_path.read_text())
         existing_renders = meta.get("renders", {})
@@ -243,6 +320,8 @@ def render(step_file, view, zoom, size, msaa, name, focus, no_fit, no_daemon, hi
         **({"validation": validation, "is_valid": validation["is_valid"],
             "highlight": "validation", "highlight_count": len(render_options["validation_markers"])}
            if validation else {}),
+        **({"section": section_meta, "cavity_evidence": cavity_evidence}
+           if section_meta else {}),
     }))
 
     # Fork off the warm process as the daemon so subsequent commands route

@@ -180,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = {
                     "latest": latest_item,
                     "viewer_config": record.get("viewer_config"),
+                    "viewer_config_reset_nonce": record.get("viewer_config_reset_nonce"),
                     "latest_build": record.get("latest"),
                     "attempt": record.get("attempt"),
                 }

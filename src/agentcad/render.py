@@ -39,6 +39,7 @@ VIEWS = {
     "top": V3d_TypeOfOrientation_Zup_Top,
     "bottom": V3d_TypeOfOrientation_Zup_Bottom,
     "iso": V3d_TypeOfOrientation_Zup_AxoRight,
+    "lower_iso": (-135, 25),
 }
 
 
@@ -92,6 +93,7 @@ def _setup_render(
     show_edges=False,
     validation_markers=None,
     highlight_shape=None,
+    section_cap_shape=None,
     depth_prepass=False,
 ):
     """Set up offscreen rendering pipeline, returning (view, context)."""
@@ -179,6 +181,17 @@ def _setup_render(
             ais_shape.SetTransparency(0.75)
         context.Display(ais_shape, 1, -1, True)
 
+    if section_cap_shape is not None:
+        from OCP.Aspect import Aspect_POM_Fill
+
+        cap = AIS_Shape(section_cap_shape)
+        cap.SetMaterial(Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial_Plastered))
+        cap.SetColor(Quantity_Color(0.85, 0.42, 0.08, Quantity_TOC_RGB))
+        cap.Attributes().SetFaceBoundaryDraw(True)
+        cap.SetPolygonOffsets(Aspect_POM_Fill, -1.0, -1.0)
+        context.Display(cap, 1, -1, False)
+        context.UpdateCurrentViewer()
+
     if highlight_shape is not None:
         from OCP.Graphic3d import Graphic3d_ZLayerId_Topmost
         from OCP.TopAbs import TopAbs_EDGE
@@ -247,14 +260,36 @@ def _apply_camera(view, zoom, focus, fit):
     view.Redraw()
 
 
+def _set_view_orientation(view, orientation):
+    """Apply either a V3d_TypeOfOrientation enum or a custom (azimuth, elevation) pair."""
+    if isinstance(orientation, tuple):
+        az, el = orientation
+        az_r = math.radians(az)
+        el_r = math.radians(el)
+        vx = -math.sin(az_r) * math.cos(el_r)
+        vy = math.cos(az_r) * math.cos(el_r)
+        vz = -math.sin(el_r)
+        view.SetProj(vx, vy, vz)
+        view.SetUp(0, 0, 1)
+    else:
+        view.SetProj(orientation)
+
+
 def render_shape(shape, view_name, output_path, width=800, height=600,
-                 zoom=1.0, focus=None, fit=True, parts=None, msaa=0, validation_markers=None):
+                 zoom=1.0, focus=None, fit=True, parts=None, msaa=0,
+                 validation_markers=None, section_cap_shape=None, show_edges=False):
     """Render a TopoDS_Shape to a PNG file from the given view."""
     orientation = VIEWS[view_name]
-    extra = {"validation_markers": validation_markers} if validation_markers is not None else {}
+    extra = {}
+    if validation_markers is not None:
+        extra["validation_markers"] = validation_markers
+    if section_cap_shape is not None:
+        extra["section_cap_shape"] = section_cap_shape
+    if show_edges:
+        extra["show_edges"] = True
     view, _ctx = _setup_render(shape, width, height, parts=parts, msaa=msaa, **extra)
 
-    view.SetProj(orientation)
+    _set_view_orientation(view, orientation)
     _apply_camera(view, zoom, focus, fit)
 
     _capture(view, output_path, width, height, msaa=msaa)
@@ -297,16 +332,9 @@ def render_shape_batch(
     )
     for spec, out_path in zip(view_specs, output_paths):
         if isinstance(spec, str):
-            view.SetProj(VIEWS[spec])
+            _set_view_orientation(view, VIEWS[spec])
         else:
-            az, el = spec
-            az_r = math.radians(az)
-            el_r = math.radians(el)
-            vx = -math.sin(az_r) * math.cos(el_r)
-            vy = math.cos(az_r) * math.cos(el_r)
-            vz = -math.sin(el_r)
-            view.SetProj(vx, vy, vz)
-            view.SetUp(0, 0, 1)
+            _set_view_orientation(view, spec)
         view.FitAll()
         view.Redraw()
         _capture(view, out_path, width, height, msaa=msaa)
@@ -1013,20 +1041,19 @@ def render_diff_side_by_side(
 
 def render_shape_custom(shape, azimuth, elevation, output_path,
                         width=800, height=600, zoom=1.0, focus=None, fit=True,
-                        parts=None, msaa=0, validation_markers=None):
+                        parts=None, msaa=0, validation_markers=None,
+                        section_cap_shape=None, show_edges=False):
     """Render a TopoDS_Shape to a PNG file from a custom azimuth/elevation angle."""
-    az = math.radians(azimuth)
-    el = math.radians(elevation)
-
-    vx = -math.sin(az) * math.cos(el)
-    vy = math.cos(az) * math.cos(el)
-    vz = -math.sin(el)
-
-    extra = {"validation_markers": validation_markers} if validation_markers is not None else {}
+    extra = {}
+    if validation_markers is not None:
+        extra["validation_markers"] = validation_markers
+    if section_cap_shape is not None:
+        extra["section_cap_shape"] = section_cap_shape
+    if show_edges:
+        extra["show_edges"] = True
     view, _ctx = _setup_render(shape, width, height, parts=parts, msaa=msaa, **extra)
 
-    view.SetProj(vx, vy, vz)
-    view.SetUp(0, 0, 1)
+    _set_view_orientation(view, (azimuth, elevation))
     _apply_camera(view, zoom, focus, fit)
 
     _capture(view, output_path, width, height, msaa=msaa)

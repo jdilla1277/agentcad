@@ -460,7 +460,7 @@ def open_project(root: Path, open_browser):
 
 def set_viewer_config(root: Path, viewer_config: dict | None, *, clear: bool = False) -> dict | None:
     """Persist or clear the active declarative ViewerConfig for a project."""
-    from agentcad.viewer_config import normalize_viewer_config
+    from agentcad.viewer_config import make_config_nonce, normalize_viewer_config
 
     root = Path(root).resolve()
     token = project_token(root)
@@ -477,6 +477,7 @@ def set_viewer_config(root: Path, viewer_config: dict | None, *, clear: bool = F
             )
         if clear or normalized is None:
             record.pop("viewer_config", None)
+            record["viewer_config_reset_nonce"] = make_config_nonce()
         else:
             record["viewer_config"] = normalized
         atomic_write_json(project_record(token), record)

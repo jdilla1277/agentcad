@@ -187,7 +187,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #part-controls {
     position: absolute; top: var(--controls-top, calc(var(--topbar-height, 48px) + 12px)); left: 12px; z-index: 20;
     width: 340px; max-width: calc(var(--viewer-width, 100vw) - 24px); box-sizing: border-box;
-    max-height: calc(100vh - var(--controls-top, calc(var(--topbar-height, 48px) + 12px)) - 80px); overflow: auto;
+    max-height: calc(100vh - var(--controls-top, calc(var(--topbar-height, 48px) + 12px)) - var(--bottom-reserved, 80px)); overflow: auto;
     background: rgba(255,255,255,0.94); border: 1px solid rgba(0,0,0,0.10);
     border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,0.12);
     color: #1f2933; display: none; user-select: none;
@@ -345,7 +345,37 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     padding: 6px 10px; border-radius: 4px; user-select: none;
   }
   #viewer-tools #comment-toggle-btn.active { background: #1b75bb; border-color: #1b75bb; color: #fff; }
+  #viewer-tools #section-btn[aria-pressed="true"] { background: #d97706; border-color: #b45309; color: #fff; }
   #comment-toggle-btn[disabled] { opacity: .5; cursor: not-allowed; }
+  #section-controls {
+    display: none; flex-direction: column; gap: 8px;
+    width: 292px; max-width: calc(var(--viewer-width, 100vw) - 32px); box-sizing: border-box;
+    padding: 10px 12px; border: 1px solid rgba(180,83,9,0.28); border-radius: 7px;
+    background: rgba(255,255,255,0.96); color: #1f2933;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.14); font: 11px monospace; user-select: none;
+  }
+  #section-controls.open { display: flex; }
+  #section-controls .sec-head {
+    display: flex; align-items: center; gap: 6px;
+  }
+  #section-controls .sec-head strong { font-size: 11px; color: #9a3412; text-transform: uppercase; letter-spacing: .03em; }
+  #section-controls #section-kept-label { color: #667085; font-size: 10px; margin-left: auto; white-space: nowrap; }
+  #section-controls .sec-row { display: flex; align-items: center; gap: 8px; }
+  #section-controls .sec-axes { display: inline-flex; border: 1px solid rgba(0,0,0,0.14); border-radius: 5px; overflow: hidden; }
+  #section-controls .sec-axes button {
+    border: none; border-right: 1px solid rgba(0,0,0,0.10); border-radius: 0;
+    background: #fff; color: #27313f; padding: 4px 10px; font: 11px monospace; cursor: pointer;
+  }
+  #section-controls .sec-axes button:last-child { border-right: none; }
+  #section-controls .sec-axes button.active { background: #27313f; color: #fff; font-weight: 700; }
+  #section-controls button {
+    border: 1px solid rgba(0,0,0,0.16); border-radius: 5px; background: #fff; color: #27313f;
+    padding: 4px 8px; font: 11px monospace; cursor: pointer; white-space: nowrap;
+  }
+  #section-controls button:hover { background: #f2f5f8; }
+  #section-controls #section-flip-btn[aria-pressed="true"] { background: #27313f; border-color: #27313f; color: #fff; }
+  #section-controls input[type=range] { flex: 1 1 auto; min-width: 0; accent-color: #d97706; }
+  #section-controls #section-offset-value { min-width: 64px; text-align: right; font-weight: 700; color: #1f2933; }
   #viewer-banners {
     position: absolute; bottom: 80px; left: 16px; z-index: 36;
     display: flex; flex-direction: column; gap: 6px; align-items: flex-start;
@@ -660,6 +690,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
 <div id="viewer-tools" role="toolbar" aria-label="Viewer controls">
   <button id="pan-btn" aria-pressed="false" title="Toggle drag to pan (or hold Shift while dragging)">Pan</button>
   <button id="fit-view-btn" title="Center and fit the visible model">Fit view</button>
+  <button id="section-btn" aria-pressed="false" aria-expanded="false" aria-controls="section-controls" title="Toggle interactive Section/Cutaway plane (X/Y/Z)">Section</button>
   <button id="comment-toggle-btn" aria-expanded="false" aria-controls="comments-panel" title="Open comments, then choose + New comment (or press C)">Comments</button>
 </div>
 <div id="viewer-banners">
@@ -675,6 +706,26 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
     <strong>Offline snapshot</strong>
     <span id="offline-snapshot-text">Read-only file preview. Open the live viewer to leave persistent comments.</span>
     <a id="offline-live-link" target="_blank" rel="noopener" style="display:none;">Open live viewer ↗</a>
+  </div>
+  <div id="section-controls" role="region" aria-label="Section cutaway controls">
+    <div class="sec-head">
+      <strong>Section</strong>
+      <span id="section-kept-label"></span>
+      <button id="section-reset-btn" type="button" title="Reset section plane to center">Reset</button>
+      <button id="section-close-btn" type="button" title="Turn off section cutaway" aria-label="Turn off section cutaway">Off</button>
+    </div>
+    <div class="sec-row">
+      <div class="sec-axes" role="group" aria-label="Section axis">
+        <button type="button" data-section-axis="x" class="active" aria-pressed="true">X</button>
+        <button type="button" data-section-axis="y" aria-pressed="false">Y</button>
+        <button type="button" data-section-axis="z" aria-pressed="false">Z</button>
+      </div>
+      <button id="section-flip-btn" type="button" aria-pressed="false" title="Flip kept half-space">Flip side</button>
+    </div>
+    <div class="sec-row">
+      <input type="range" id="section-offset" min="-50" max="50" step="0.1" value="0" aria-label="Section plane offset in mm">
+      <span id="section-offset-value">0.0 mm</span>
+    </div>
   </div>
 </div>
 <div id="info">drag to orbit · Shift + drag to pan · scroll to zoom</div>
@@ -790,6 +841,13 @@ let partState = {
   isolated: new Set((PART_REVIEW && PART_REVIEW.isolated) || []),
   ghostRest: Boolean(PART_REVIEW && PART_REVIEW.ghost_rest),
 };
+const sectionState = {
+  enabled: false,
+  axis: 'x',
+  offset_mm: 0,
+  flip: false,
+  offsetInitialized: false,
+};
 window.agentcadViewer = {
   debugState: viewerDebugState,
   captureState: captureLiveState,
@@ -822,6 +880,12 @@ function captureLiveState() {
       const el = document.getElementById(id);
       return {id, value:el.value, checked:el.checked};
     }),
+    section: {
+      enabled: sectionState.enabled,
+      axis: sectionState.axis,
+      offset_mm: sectionState.offset_mm,
+      flip: sectionState.flip,
+    },
   };
 }
 function restoreLiveState(state, { handoff = false } = {}) {
@@ -876,6 +940,9 @@ function restoreLiveState(state, { handoff = false } = {}) {
     el.dispatchEvent(new Event(item.id.startsWith('opacity') ? 'input' : 'change'));
   }
   setAutoRotate(Boolean(state.autoRotate));
+  if (state.section && typeof state.section === 'object') {
+    setSectionState(state.section);
+  }
   selectedCommentId = state.selectedCommentId || null;
   if (state.commentsOpen && !['parts', 'agent-view'].includes(currentMode)) setCommentPanel(true, { preserveCamera: true });
   renderReviewComments();
@@ -1506,6 +1573,13 @@ function viewerDebugState() {
       };
     }),
     ghost_rest: partState.ghostRest,
+    section: {
+      enabled: sectionState.enabled,
+      axis: sectionState.axis,
+      offset_mm: sectionState.offset_mm,
+      flip: sectionState.flip,
+      bounds: viewerReady ? activeCadBounds() : null,
+    },
     viewer_config: activeViewerConfig,
     comments_open: document.getElementById('comments-panel').classList.contains('open'),
   };
@@ -1959,9 +2033,50 @@ function surfaceCommentHit(event) {
   );
   const raycaster = new THREE.Raycaster();
   raycaster.setFromCamera(pointer, camera);
-  const hit = raycaster.intersectObject(active.model, true)
-    .find(entry => entry.object.isMesh && objectIsVisible(entry.object));
-  return { active, hit };
+  const activePlane = sectionState.enabled ? activeSectionPlaneForModel(active.model) : null;
+  const rawHits = raycaster.intersectObject(active.model, true)
+    .filter(entry => entry.object.isMesh && !entry.object.userData.isSectionHelper && objectIsVisible(entry.object));
+  if (!activePlane) {
+    return { active, hit: rawHits[0] || null };
+  }
+  const keptHits = rawHits.filter(entry => activePlane.distanceToPoint(entry.point) >= -1e-4);
+  if (currentMode !== 'overlay') {
+    const capPoint = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(activePlane, capPoint)) {
+      const tPlane = raycaster.ray.origin.distanceTo(capPoint);
+      const firstKeptByMesh = new Map();
+      for (const entry of keptHits) {
+        if (!firstKeptByMesh.has(entry.object)) firstKeptByMesh.set(entry.object, entry);
+      }
+      let capMeshSource = null;
+      for (const [mesh, entry] of firstKeptByMesh.entries()) {
+        if (meshIsGhosted(mesh) || !entry.face) continue;
+        const worldFaceNormal = entry.face.normal.clone().transformDirection(mesh.matrixWorld).normalize();
+        if (worldFaceNormal.dot(raycaster.ray.direction) > 0) {
+          capMeshSource = mesh;
+          break;
+        }
+      }
+      const firstFront = keptHits.find(entry => {
+        if (!entry.face) return true;
+        const worldFaceNormal = entry.face.normal.clone().transformDirection(entry.object.matrixWorld).normalize();
+        return worldFaceNormal.dot(raycaster.ray.direction) <= 0;
+      }) || null;
+      if (capMeshSource && (!firstFront || tPlane <= firstFront.distance + 1e-4)) {
+        return {
+          active,
+          hit: {
+            point: capPoint,
+            object: capMeshSource,
+            distance: tPlane,
+            face: null,
+            worldNormal: activePlane.normal.clone().negate(),
+          },
+        };
+      }
+    }
+  }
+  return { active, hit: keptHits[0] || null };
 }
 
 function onSurfaceCommentMove(event) {
@@ -1995,9 +2110,11 @@ function onSurfaceCommentClick(event) {
     return;
   }
   const local = active.model.worldToLocal(hit.point.clone());
-  const worldNormal = hit.face
-    ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
-    : new THREE.Vector3(0, 1, 0);
+  const worldNormal = hit.worldNormal
+    ? hit.worldNormal.clone()
+    : (hit.face
+      ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
+      : new THREE.Vector3(0, 1, 0));
   const roleParts = commentPartsForRole(active.role);
   const rawPartId = hit.object.userData.partId || detectPartId(hit.object, roleParts)
     || closestVisiblePartId(event.clientX, event.clientY, active);
@@ -2779,6 +2896,7 @@ function applyPartState() {
     const shouldGhost = partState.ghostRest && !partIsPrimary(partId);
     mesh.material = shouldGhost ? mesh.userData.ghostMaterial : mesh.userData.originalMaterial;
   }
+  if (viewerReady || sectionState.enabled) syncSectionToScenes();
   publishViewerDebugState();
 }
 
@@ -3415,10 +3533,11 @@ function refreshActiveReviewMarkers() {
 const canvas = document.getElementById('canvas');
 // preserveDrawingBuffer keeps the canvas readable for GIF export between
 // renders (without it, toDataURL / drawImage returns a blank frame).
-const renderer = new THREE.WebGLRenderer({ antialias: true, canvas, preserveDrawingBuffer: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, canvas, preserveDrawingBuffer: true, stencil: true });
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
+renderer.localClippingEnabled = true;
 function updateTopbarMetrics() {
   const topbar = document.getElementById('viewer-topbar');
   if (!topbar) return;
@@ -3450,12 +3569,18 @@ function updateTopbarMetrics() {
     }
   }
   document.body.style.setProperty('--controls-top', `${controlsTop}px`);
+  const banners = document.getElementById('viewer-banners');
+  const bannersHeight = banners ? Math.ceil(banners.getBoundingClientRect().height) : 0;
+  const bottomReserved = bannersHeight > 0 ? Math.max(80, 80 + bannersHeight + 10) : 80;
+  document.body.style.setProperty('--bottom-reserved', `${bottomReserved}px`);
 }
 if (typeof ResizeObserver !== 'undefined') {
   const topbarEl = document.getElementById('viewer-topbar');
   if (topbarEl) new ResizeObserver(updateTopbarMetrics).observe(topbarEl);
   const hudEl = document.getElementById('comment-placement-hud');
   if (hudEl) new ResizeObserver(updateTopbarMetrics).observe(hudEl);
+  const bannersEl = document.getElementById('viewer-banners');
+  if (bannersEl) new ResizeObserver(updateTopbarMetrics).observe(bannersEl);
 }
 function resize() {
   // Must NOT pass updateStyle=false here — that leaves the canvas CSS at its
@@ -3528,6 +3653,14 @@ function attach(scene, url, { material, onMesh, alignToCenter=false }) {
     if (!url) { resolve(null); return; }
     loader.load(url, gltf => {
       const model = gltf.scene;
+      const localBox = new THREE.Box3().setFromObject(model);
+      if (!localBox.isEmpty()) {
+        model.userData.cadBounds = {
+          x: [localBox.min.x, localBox.max.x],
+          y: [-localBox.max.z, -localBox.min.z],
+          z: [localBox.min.y, localBox.max.y],
+        };
+      }
       if (material) {
         model.traverse(c => { if (c.isMesh) c.material = material; });
       }
@@ -3665,6 +3798,7 @@ function applyViewerConfig(config, { reset = false } = {}) {
     if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
     resetBaselinePartState();
     applyPartState();
+    setSectionState({ enabled: false }, { replace: true });
     setCommentPanel(false, { preserveCamera: true });
     renderAgentHandoffBanner(null);
     fitCamera();
@@ -3773,6 +3907,11 @@ function applyViewerConfig(config, { reset = false } = {}) {
 
   const prevPanels = prevConfig && prevConfig.panels ? prevConfig.panels : {};
   const nextPanels = config.panels && typeof config.panels === 'object' ? config.panels : {};
+  if (config.section && typeof config.section === 'object') {
+    setSectionState(config.section, { replace: true });
+  } else if (sectionState.enabled) {
+    setSectionState({ enabled: false }, { replace: true });
+  }
   if (typeof nextPanels.spec_open === 'boolean') {
     if (nextPanels.spec_open) {
       if (hasReview) setMode('spec');
@@ -3896,7 +4035,9 @@ Promise.all([
   refreshActiveReviewMarkers();
   if (partState.focus) focusPart(partState.focus);
   if (VIEWER_CONFIG) applyViewerConfig(VIEWER_CONFIG);
+  else updateSectionControlsUI();
   viewerReady = true;
+  syncSectionToScenes();
   renderReviewComments();
   publishViewerDebugState();
   tellProject('agentcad:ready');
@@ -3949,7 +4090,9 @@ function setMode(mode) {
   const commentToggle = document.getElementById('comment-toggle-btn');
   document.getElementById('pan-btn').style.display = spatialCommentsAvailable ? '' : 'none';
   document.getElementById('fit-view-btn').style.display = spatialCommentsAvailable ? '' : 'none';
+  document.getElementById('section-btn').style.display = spatialCommentsAvailable ? '' : 'none';
   if (!spatialCommentsAvailable) {
+    document.getElementById('section-controls').classList.remove('open');
     document.getElementById('comments-panel').classList.remove('open');
     commentToggle.classList.remove('active');
     commentToggle.setAttribute('aria-expanded', 'false');
@@ -4060,10 +4203,376 @@ function setMode(mode) {
   }
   updateTopbarMetrics();
   syncOverlayPinTargetUI();
+  updateSectionControlsUI();
   if (viewerReady) {
+    syncSectionToScenes();
     renderReviewComments();
     publishViewerDebugState();
   }
+}
+
+// ---- Interactive stencil-capped Section/Cutaway ----
+const sectionCapMaterial = new THREE.MeshStandardMaterial({
+  color: 0xd97706,
+  metalness: 0.08,
+  roughness: 0.65,
+  side: THREE.DoubleSide,
+  stencilWrite: true,
+  stencilRef: 0,
+  stencilFunc: THREE.NotEqualStencilFunc,
+  stencilFail: THREE.ReplaceStencilOp,
+  stencilZFail: THREE.ReplaceStencilOp,
+  stencilZPass: THREE.ReplaceStencilOp,
+});
+
+function createSectionSceneEntry(scene, getModels, { stencilCap = true } = {}) {
+  const plane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
+  const entry = {
+    scene,
+    getModels,
+    stencilCap,
+    plane,
+    extraPlanes: new WeakMap(),
+    stencilGroup: null,
+    capMesh: null,
+    stencilPairs: [],
+    built: false,
+  };
+  if (stencilCap) {
+    entry.stencilGroup = new THREE.Group();
+    entry.stencilGroup.visible = false;
+    entry.stencilGroup.userData.isSectionHelper = true;
+    scene.add(entry.stencilGroup);
+    entry.capMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), sectionCapMaterial);
+    entry.capMesh.renderOrder = 2;
+    entry.capMesh.visible = false;
+    entry.capMesh.frustumCulled = false;
+    entry.capMesh.userData.isSectionHelper = true;
+    scene.add(entry.capMesh);
+  }
+  return entry;
+}
+
+const sectionScenes = [
+  createSectionSceneEntry(sceneA_single, () => reviewModelA ? [reviewModelA] : [], { stencilCap: true }),
+  createSectionSceneEntry(sceneB_single, () => reviewModelB ? [reviewModelB] : [], { stencilCap: true }),
+  createSectionSceneEntry(sceneA_split, () => reviewSplitModelA ? [reviewSplitModelA] : [], { stencilCap: true }),
+  createSectionSceneEntry(sceneB_split, () => reviewSplitModelB ? [reviewSplitModelB] : [], { stencilCap: true }),
+  createSectionSceneEntry(sceneOverlay, () => [overlayModelA, overlayModelB].filter(Boolean), { stencilCap: false }),
+];
+
+function unionCadBounds(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    x: [Math.min(a.x[0], b.x[0]), Math.max(a.x[1], b.x[1])],
+    y: [Math.min(a.y[0], b.y[0]), Math.max(a.y[1], b.y[1])],
+    z: [Math.min(a.z[0], b.z[0]), Math.max(a.z[1], b.z[1])],
+  };
+}
+
+function activeCadBounds() {
+  let bounds = null;
+  if (hasB && (currentMode === 'overlay' || currentMode === 'side-by-side')) {
+    bounds = unionCadBounds(
+      reviewModelA?.userData?.cadBounds || reviewSplitModelA?.userData?.cadBounds || overlayModelA?.userData?.cadBounds,
+      reviewModelB?.userData?.cadBounds || reviewSplitModelB?.userData?.cadBounds || overlayModelB?.userData?.cadBounds,
+    );
+  } else {
+    const model = activeSceneModelForCamera();
+    bounds = model?.userData?.cadBounds
+      || reviewModelB?.userData?.cadBounds
+      || reviewModelA?.userData?.cadBounds;
+  }
+  if (bounds) {
+    return {
+      x: [Number(bounds.x[0].toFixed(4)), Number(bounds.x[1].toFixed(4))],
+      y: [Number(bounds.y[0].toFixed(4)), Number(bounds.y[1].toFixed(4))],
+      z: [Number(bounds.z[0].toFixed(4)), Number(bounds.z[1].toFixed(4))],
+    };
+  }
+  if (!combinedBox.isEmpty()) {
+    return {
+      x: [Number(combinedBox.min.x.toFixed(4)), Number(combinedBox.max.x.toFixed(4))],
+      y: [Number((-combinedBox.max.z).toFixed(4)), Number((-combinedBox.min.z).toFixed(4))],
+      z: [Number(combinedBox.min.y.toFixed(4)), Number(combinedBox.max.y.toFixed(4))],
+    };
+  }
+  return { x: [-50, 50], y: [-50, 50], z: [-50, 50] };
+}
+
+function sectionWorldPlaneForModel(model, axis, offsetMm, flip, targetPlane = new THREE.Plane()) {
+  const cadPoint = axis === 'x' ? [offsetMm, 0, 0] : (axis === 'y' ? [0, offsetMm, 0] : [0, 0, offsetMm]);
+  const sign = flip ? 1 : -1;
+  const cadNormal = axis === 'x' ? [sign, 0, 0] : (axis === 'y' ? [0, sign, 0] : [0, 0, sign]);
+  const worldNormal = cadToYUp(cadNormal).normalize();
+  const localPt = cadToYUp(cadPoint);
+  let worldPoint = localPt;
+  if (model) {
+    model.updateWorldMatrix(true, false);
+    worldPoint = model.localToWorld(localPt);
+  }
+  targetPlane.setFromNormalAndCoplanarPoint(worldNormal, worldPoint);
+  return { plane: targetPlane, worldPoint, worldNormal };
+}
+
+function activeSectionPlaneForModel(model) {
+  if (!sectionState.enabled || !model) return null;
+  return sectionWorldPlaneForModel(model, sectionState.axis, sectionState.offset_mm, sectionState.flip).plane;
+}
+
+function ensureSectionStencilHelpers(entry) {
+  if (!entry.stencilCap || entry.built) return;
+  const models = entry.getModels();
+  if (!models.length) return;
+  const backMat = new THREE.MeshBasicMaterial({
+    depthWrite: false,
+    depthTest: false,
+    colorWrite: false,
+    stencilWrite: true,
+    stencilFunc: THREE.AlwaysStencilFunc,
+    side: THREE.BackSide,
+    stencilFail: THREE.IncrementWrapStencilOp,
+    stencilZFail: THREE.IncrementWrapStencilOp,
+    stencilZPass: THREE.IncrementWrapStencilOp,
+    clippingPlanes: [entry.plane],
+  });
+  const frontMat = new THREE.MeshBasicMaterial({
+    depthWrite: false,
+    depthTest: false,
+    colorWrite: false,
+    stencilWrite: true,
+    stencilFunc: THREE.AlwaysStencilFunc,
+    side: THREE.FrontSide,
+    stencilFail: THREE.DecrementWrapStencilOp,
+    stencilZFail: THREE.DecrementWrapStencilOp,
+    stencilZPass: THREE.DecrementWrapStencilOp,
+    clippingPlanes: [entry.plane],
+  });
+  for (const model of models) {
+    model.updateWorldMatrix(true, true);
+    model.traverse(child => {
+      if (!child.isMesh || !child.geometry || child.userData.isSectionHelper) return;
+      const backMesh = new THREE.Mesh(child.geometry, backMat);
+      backMesh.matrixAutoUpdate = false;
+      backMesh.matrix.copy(child.matrixWorld);
+      backMesh.renderOrder = 1;
+      backMesh.frustumCulled = false;
+      backMesh.userData.isSectionHelper = true;
+      const frontMesh = new THREE.Mesh(child.geometry, frontMat);
+      frontMesh.matrixAutoUpdate = false;
+      frontMesh.matrix.copy(child.matrixWorld);
+      frontMesh.renderOrder = 1;
+      frontMesh.frustumCulled = false;
+      frontMesh.userData.isSectionHelper = true;
+      entry.stencilGroup.add(backMesh, frontMesh);
+      entry.stencilPairs.push({ sourceMesh: child, backMesh, frontMesh });
+    });
+  }
+  entry.built = true;
+}
+
+function applyClippingToModel(model, plane, enabled) {
+  if (!model) return;
+  model.traverse(child => {
+    if (!child.isMesh || child.userData.isSectionHelper) return;
+    const mats = [
+      ...meshMaterials(child),
+      ...(child.userData.originalMaterial ? (Array.isArray(child.userData.originalMaterial) ? child.userData.originalMaterial : [child.userData.originalMaterial]) : []),
+      ...(child.userData.ghostMaterial ? (Array.isArray(child.userData.ghostMaterial) ? child.userData.ghostMaterial : [child.userData.ghostMaterial]) : []),
+    ];
+    const seen = new Set();
+    for (const mat of mats) {
+      if (!mat || seen.has(mat)) continue;
+      seen.add(mat);
+      mat.clippingPlanes = enabled ? [plane] : [];
+      mat.clipShadows = true;
+    }
+  });
+}
+
+function syncSectionToScenes() {
+  const size = combinedBox.isEmpty() ? new THREE.Vector3(100, 100, 100) : combinedBox.getSize(new THREE.Vector3());
+  const capSize = Math.max(size.x, size.y, size.z, 20) * 4;
+  for (const entry of sectionScenes) {
+    const models = entry.getModels();
+    if (!models.length) continue;
+    if (sectionState.enabled) {
+      ensureSectionStencilHelpers(entry);
+    }
+    if (entry.stencilCap) {
+      const { worldPoint, worldNormal } = sectionWorldPlaneForModel(
+        models[0],
+        sectionState.axis,
+        sectionState.offset_mm,
+        sectionState.flip,
+        entry.plane,
+      );
+      applyClippingToModel(models[0], entry.plane, sectionState.enabled);
+      if (entry.stencilGroup) {
+        entry.stencilGroup.visible = sectionState.enabled;
+        for (const pair of entry.stencilPairs) {
+          const vis = sectionState.enabled && objectIsVisible(pair.sourceMesh) && !meshIsGhosted(pair.sourceMesh);
+          pair.backMesh.visible = vis;
+          pair.frontMesh.visible = vis;
+        }
+      }
+      if (entry.capMesh) {
+        entry.capMesh.visible = sectionState.enabled;
+        if (sectionState.enabled) {
+          entry.capMesh.scale.set(capSize, capSize, 1);
+          entry.capMesh.position.copy(worldPoint);
+          entry.capMesh.lookAt(worldPoint.clone().add(worldNormal));
+        }
+      }
+    } else {
+      for (const model of models) {
+        let modelPlane = entry.extraPlanes.get(model);
+        if (!modelPlane) {
+          modelPlane = new THREE.Plane();
+          entry.extraPlanes.set(model, modelPlane);
+        }
+        sectionWorldPlaneForModel(model, sectionState.axis, sectionState.offset_mm, sectionState.flip, modelPlane);
+        applyClippingToModel(model, modelPlane, sectionState.enabled);
+      }
+    }
+  }
+}
+
+function updateSectionControlsUI() {
+  const btn = document.getElementById('section-btn');
+  const panel = document.getElementById('section-controls');
+  const slider = document.getElementById('section-offset');
+  const valueEl = document.getElementById('section-offset-value');
+  const keptEl = document.getElementById('section-kept-label');
+  const flipBtn = document.getElementById('section-flip-btn');
+  if (!btn || !panel || !slider) return;
+
+  const bounds = activeCadBounds();
+  const [lo, hi] = bounds[sectionState.axis] || [-50, 50];
+  const span = Math.max(hi - lo, 0.1);
+  const pad = Math.min(span * 0.02, 1.0);
+  const minVal = Number((lo - pad).toFixed(2));
+  const maxVal = Number((hi + pad).toFixed(2));
+  const stepVal = span < 10 ? 0.05 : (span < 100 ? 0.1 : 0.5);
+  slider.min = String(minVal);
+  slider.max = String(maxVal);
+  slider.step = String(stepVal);
+
+  const hasModel = Boolean(reviewModelA || reviewModelB);
+  if (hasModel && !sectionState.offsetInitialized) {
+    sectionState.offset_mm = Number(((lo + hi) / 2).toFixed(2));
+    sectionState.offsetInitialized = true;
+  }
+  slider.value = String(sectionState.offset_mm);
+  valueEl.textContent = `${Number(sectionState.offset_mm).toFixed(1)} mm`;
+  const op = sectionState.flip ? '≥' : '≤';
+  keptEl.textContent = `${sectionState.axis.toUpperCase()} ${op} ${Number(sectionState.offset_mm).toFixed(1)} mm`;
+
+  const spatialAvailable = !['agent-view', 'parts'].includes(currentMode);
+  const open = sectionState.enabled && spatialAvailable;
+  btn.setAttribute('aria-pressed', String(sectionState.enabled));
+  btn.setAttribute('aria-expanded', String(open));
+  panel.classList.toggle('open', open);
+  flipBtn.setAttribute('aria-pressed', String(sectionState.flip));
+  for (const axBtn of panel.querySelectorAll('[data-section-axis]')) {
+    const active = axBtn.dataset.sectionAxis === sectionState.axis;
+    axBtn.classList.toggle('active', active);
+    axBtn.setAttribute('aria-pressed', String(active));
+  }
+  updateTopbarMetrics();
+}
+
+function setSectionState(next = {}, { replace = false } = {}) {
+  if (!next || typeof next !== 'object') return;
+  const prevAxis = sectionState.axis;
+  if (replace) {
+    const nextEnabled = typeof next.enabled === 'boolean'
+      ? next.enabled
+      : Boolean(next.axis !== undefined || next.offset_mm !== undefined || next.flip !== undefined);
+    if (!nextEnabled) {
+      sectionState.enabled = false;
+      sectionState.axis = 'x';
+      sectionState.flip = false;
+      sectionState.offsetInitialized = false;
+    } else {
+      sectionState.enabled = true;
+      sectionState.axis = (typeof next.axis === 'string' && ['x', 'y', 'z'].includes(next.axis.toLowerCase()))
+        ? next.axis.toLowerCase()
+        : 'x';
+      sectionState.flip = typeof next.flip === 'boolean' ? next.flip : false;
+      if (typeof next.offset_mm === 'number' && Number.isFinite(next.offset_mm)) {
+        sectionState.offset_mm = next.offset_mm;
+        sectionState.offsetInitialized = true;
+      } else {
+        sectionState.offsetInitialized = false;
+      }
+    }
+  } else {
+    if (typeof next.axis === 'string' && ['x', 'y', 'z'].includes(next.axis.toLowerCase())) {
+      sectionState.axis = next.axis.toLowerCase();
+    }
+    if (typeof next.flip === 'boolean') {
+      sectionState.flip = next.flip;
+    }
+    if (typeof next.offset_mm === 'number' && Number.isFinite(next.offset_mm)) {
+      sectionState.offset_mm = next.offset_mm;
+      sectionState.offsetInitialized = true;
+    } else if (next.axis && next.axis.toLowerCase() !== prevAxis && next.offset_mm === undefined) {
+      const [lo, hi] = activeCadBounds()[sectionState.axis] || [-50, 50];
+      sectionState.offset_mm = Number(((lo + hi) / 2).toFixed(2));
+      sectionState.offsetInitialized = true;
+    }
+    if (typeof next.enabled === 'boolean') {
+      sectionState.enabled = next.enabled;
+      if (!next.enabled && next.offset_mm === undefined) {
+        sectionState.offsetInitialized = false;
+      }
+    }
+  }
+  const hasModel = Boolean(reviewModelA || reviewModelB);
+  if (sectionState.enabled && hasModel && !sectionState.offsetInitialized) {
+    const [lo, hi] = activeCadBounds()[sectionState.axis] || [-50, 50];
+    sectionState.offset_mm = Number(((lo + hi) / 2).toFixed(2));
+    sectionState.offsetInitialized = true;
+  }
+  updateSectionControlsUI();
+  syncSectionToScenes();
+  publishViewerDebugState();
+}
+
+document.getElementById('section-btn')?.addEventListener('click', () => {
+  if (sectionState.enabled) {
+    setSectionState({ enabled: false });
+  } else {
+    setAutoRotate(false);
+    setSectionState({ enabled: true });
+  }
+});
+document.getElementById('section-close-btn')?.addEventListener('click', () => {
+  setSectionState({ enabled: false });
+});
+document.getElementById('section-reset-btn')?.addEventListener('click', () => {
+  const [lo, hi] = activeCadBounds()[sectionState.axis] || [-50, 50];
+  setSectionState({
+    enabled: true,
+    offset_mm: Number(((lo + hi) / 2).toFixed(2)),
+    flip: false,
+  });
+});
+document.getElementById('section-flip-btn')?.addEventListener('click', () => {
+  setSectionState({ enabled: true, flip: !sectionState.flip });
+});
+document.getElementById('section-offset')?.addEventListener('input', e => {
+  const val = Number(e.target.value);
+  if (Number.isFinite(val)) {
+    setSectionState({ enabled: true, offset_mm: val });
+  }
+});
+for (const axBtn of document.querySelectorAll('#section-controls [data-section-axis]')) {
+  axBtn.addEventListener('click', () => {
+    setSectionState({ enabled: true, axis: axBtn.dataset.sectionAxis });
+  });
 }
 
 // Overlay mode UI wiring
@@ -4726,6 +5235,13 @@ def _build_review_payload(file_str, *, include_measure=False, spec_file=None, in
 @click.option("--ghost-rest/--no-ghost-rest", default=None, help="Make non-selected parts transparent.")
 @click.option("--comments-open/--comments-closed", default=None, help="Open or close the comments panel.")
 @click.option("--spec-open/--spec-closed", default=None, help="Open or close the spec/validation panel.")
+@click.option(
+    "--section",
+    "section_spec",
+    default=None,
+    help="Initial cutaway plane: X|Y|Z[=OFFSET_MM] (default midpoint), '-x=5' to flip, or 'off'.",
+)
+@click.option("--section-flip/--no-section-flip", default=None, help="Flip the kept side of the interactive section plane.")
 @click.option("--label", "handoff_label", default=None, help="Short handoff banner label.")
 @click.option("--note", "handoff_note", default=None, help="Human-facing note explaining what to inspect.")
 @click.option("--entity-id", "entity_ids", multiple=True, help="Selected geometry entity ID to carry into handoff context.")
@@ -4750,6 +5266,8 @@ def view(
     ghost_rest=None,
     comments_open=None,
     spec_open=None,
+    section_spec=None,
+    section_flip=None,
     handoff_label=None,
     handoff_note=None,
     entity_ids=(),
@@ -4783,6 +5301,8 @@ def view(
             ghost_rest=ghost_rest,
             comments_open=comments_open,
             spec_open=spec_open,
+            section_spec=section_spec,
+            section_flip=section_flip,
             label=handoff_label,
             note=handoff_note,
             entity_ids=entity_ids,

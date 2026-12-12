@@ -254,6 +254,7 @@ def normalize_viewer_config(
         if "flip" in sec and sec["flip"] is not None:
             norm_sec["flip"] = _require_bool(sec["flip"], "section.flip")
         if norm_sec:
+            norm_sec.setdefault("enabled", True)
             result["section"] = norm_sec
 
     if "panels" in raw and raw["panels"] is not None:
@@ -308,6 +309,47 @@ def normalize_viewer_config(
     return result
 
 
+_SECTION_SPEC_RE = re.compile(
+    r"^\s*(?P<sign>[+-])?\s*(?P<axis>[xyzXYZ])(?:\s*=\s*(?P<offset>[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?))?\s*$"
+)
+
+
+def parse_section_spec(spec: str, *, flip: bool | None = None) -> dict[str, Any]:
+    """Parse a section spec like 'x', 'x=0', '-y=12.5', 'z=-3', or 'off'.
+
+    Pure-Python (no CAD imports). Returns a ViewerConfig-compatible section dict:
+      {'enabled': True, 'axis': 'x'|'y'|'z', 'flip': bool, ['offset_mm': float]}
+    or {'enabled': False} for 'off'/'none'.
+    """
+    if not isinstance(spec, str) or not spec.strip():
+        raise ValueError("Section spec must be non-empty (e.g. 'x', 'y=0', 'z=12.5', '-x=5', or 'off').")
+    cleaned = spec.strip()
+    if cleaned.lower() in {"off", "none", "false", "disable", "disabled"}:
+        if flip:
+            raise ValueError("Cannot combine --section off with --section-flip.")
+        return {"enabled": False}
+    match = _SECTION_SPEC_RE.fullmatch(cleaned)
+    if not match:
+        raise ValueError(
+            f"Invalid section spec '{spec}'. Expected AXIS[=OFFSET_MM] such as 'x', 'y=0', 'z=10.5', '-x=5', or 'off'."
+        )
+    axis = match.group("axis").lower()
+    sign_flip = match.group("sign") == "-"
+    resolved_flip = bool(sign_flip if flip is None else (sign_flip ^ bool(flip)))
+    result: dict[str, Any] = {
+        "enabled": True,
+        "axis": axis,
+        "flip": resolved_flip,
+    }
+    offset_str = match.group("offset")
+    if offset_str is not None:
+        offset_val = float(offset_str)
+        if not math.isfinite(offset_val):
+            raise ValueError(f"Invalid section offset in '{spec}'. Expected a finite number in mm.")
+        result["offset_mm"] = offset_val
+    return result
+
+
 def parse_viewer_config_json(raw_json: str) -> dict[str, Any]:
     """Parse a CLI ``--config-json`` string into a raw dict."""
     try:
@@ -334,6 +376,8 @@ def build_viewer_config(
     ghost_rest: bool | None = None,
     comments_open: bool | None = None,
     spec_open: bool | None = None,
+    section_spec: str | None = None,
+    section_flip: bool | None = None,
     label: str | None = None,
     note: str | None = None,
     entity_ids: tuple[str, ...] | list[str] = (),
@@ -385,6 +429,19 @@ def build_viewer_config(
         panels["spec_open"] = spec_open
     if panels:
         merged["panels"] = panels
+
+    if section_spec is not None:
+        parsed_section = parse_section_spec(section_spec, flip=section_flip)
+        merged["section"] = {"enabled": False} if parsed_section.get("enabled") is False else parsed_section
+    elif section_flip is not None:
+        existing_sec = merged.get("section")
+        if not isinstance(existing_sec, dict) or not existing_sec:
+            raise ValueError("--section-flip / --no-section-flip requires --section or a config section.")
+        if existing_sec.get("enabled") is False:
+            raise ValueError("Cannot combine --section-flip / --no-section-flip with a disabled section.")
+        sec = dict(existing_sec)
+        sec["flip"] = bool(section_flip)
+        merged["section"] = sec
 
     handoff: dict[str, Any] = dict(merged.get("handoff") or {})
     if label is not None:

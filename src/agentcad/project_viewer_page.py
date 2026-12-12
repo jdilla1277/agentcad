@@ -128,6 +128,7 @@ const client = crypto.randomUUID();
 let current = null, pending = null, latestState = null, reconnecting = false;
 let restoreWarning = '';
 let lastAppliedConfigNonce = null;
+let lastAppliedResetNonce = undefined;
 let pinnedRevision = new URL(location.href).searchParams.get('revision');
 let pinnedView = new URL(location.href).searchParams.get('view');
 let pinnedVersion = new URL(location.href).searchParams.get('version');
@@ -290,8 +291,13 @@ function load(latest) {
 function maybeApplyViewerConfig() {
   if (!current || pending) return;
   const cfg = latestState?.viewer_config;
+  const resetNonce = latestState?.viewer_config_reset_nonce || null;
+  if (lastAppliedResetNonce === undefined) {
+    lastAppliedResetNonce = resetNonce;
+  }
   if (!cfg || !cfg.config_nonce) {
-    if (lastAppliedConfigNonce !== null) {
+    const freshReset = Boolean(resetNonce && resetNonce !== lastAppliedResetNonce);
+    if (lastAppliedConfigNonce !== null || freshReset) {
       send(current, 'agentcad:configure', {config: null, reset: true});
     }
     return;
@@ -311,6 +317,9 @@ window.addEventListener('message', event => {
     lastAppliedConfigNonce = data.reset
       ? null
       : (data.nonce || latestState?.viewer_config?.config_nonce || lastAppliedConfigNonce);
+    if (data.reset) {
+      lastAppliedResetNonce = latestState?.viewer_config_reset_nonce || null;
+    }
     restoreWarning = Array.isArray(data.warnings) && data.warnings.length ? ' — ' + data.warnings[0] : '';
     showStatus();
     return;
