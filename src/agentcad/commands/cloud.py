@@ -213,7 +213,7 @@ def docs(page, output_format):
 
 @cloud.group()
 def billing():
-    """Read cloud prices and credits or request a test top-up."""
+    """Read cloud prices and credits or purchase prepaid cloud credits."""
 
 
 @billing.command("prices")

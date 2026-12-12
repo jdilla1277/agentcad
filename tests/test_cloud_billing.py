@@ -105,3 +105,30 @@ def test_topup_cli_and_mcp_use_the_real_dispatcher(monkeypatch):
  assert asyncio.run(server.cloud_billing_top_up_status(TOPUP,test_mode=True))['credited_usd']=='20'
  assert len(calls)==8
  assert opened==[LIVE_CHECKOUT["checkout_url"]]
+
+
+def test_billing_prices_and_402_billing_detail_forwarding(monkeypatch):
+ import agentcad.mcp.server as server
+ prices={'status':'success','currency':'USD','rate_per_minute_usd':'0.10','minimum_charge_usd':'0.10','failed_job_charge_usd':'0.00','maximum_charges_usd':{'run':'2.60'}}
+ secret='s'*48
+ calls=[]
+ def handle(request):
+  calls.append((request.method,request.url.path))
+  if request.url.path=='/v1/billing/prices':
+   return httpx.Response(200,json=prices)
+  return httpx.Response(402,json={'detail':{'reason':'insufficient_credit','message':f'Need $2.60 USD (leaked {secret})','billing':{'required_usd':'2.60','available_credit_usd':'2.55','echo':secret}}})
+ monkeypatch.setattr(CloudClient,'from_env',classmethod(lambda cls:cls('https://api.example.test','key_'+'a'*24,secret,transport=httpx.MockTransport(handle))))
+ cli_res=CliRunner().invoke(cloud,['billing','prices'])
+ assert cli_res.exit_code==0,cli_res.stdout
+ assert json.loads(cli_res.stdout)['rate_per_minute_usd']=='0.10'
+ assert asyncio.run(server.cloud_billing_prices())['maximum_charges_usd']['run']=='2.60'
+ with CloudClient('https://api.example.test','key_'+'a'*24,secret,transport=httpx.MockTransport(handle)) as client:
+  with pytest.raises(CloudError) as exc:
+   client._request('POST','/v1/projects/prj_'+'a'*24+'/runs')
+ assert exc.value.reason=='insufficient_credit'
+ assert exc.value.details['http_status']==402
+ assert exc.value.details['billing']['required_usd']=='2.60'
+ assert exc.value.details['billing']['available_credit_usd']=='2.55'
+ assert secret not in exc.value.message
+ assert exc.value.details['billing']['echo']=='<redacted>'
+ assert calls[:2]==[('GET','/v1/billing/prices'),('GET','/v1/billing/prices')]
