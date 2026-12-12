@@ -517,6 +517,9 @@ def analyze_cavity_evidence(shape) -> dict[str, Any]:
         "center_z_air_intervals_mm": z_airs,
     }
 
+    center_reaches_top = bool(z_solids and abs(z_solids[-1][1] - zmax) <= 0.05)
+    center_open_top_recess = bool(center_starts_at_bottom and len(z_solids) == 1 and not center_reaches_top)
+
     cavity_z_mid = cz
     if center_open_underside:
         headroom = round(z_solids[0][0] - zmin, 4)
@@ -535,6 +538,11 @@ def analyze_cavity_evidence(shape) -> dict[str, Any]:
         measured["internal_cavity_headroom_mm"] = headroom
         measured["top_wall_thickness_at_center_mm"] = top_wall
         cavity_z_mid = (gap_lo + gap_hi) / 2.0
+    elif center_open_top_recess:
+        z_top_solid = z_solids[0][1]
+        measured["center_solid_height_mm"] = round(z_top_solid - z_solids[0][0], 4)
+        measured["bottom_wall_thickness_at_center_mm"] = round(z_top_solid - z_solids[0][0], 4)
+        cavity_z_mid = (z_top_solid + zmax) / 2.0
     elif center_starts_at_bottom and len(z_solids) == 1:
         measured["center_solid_height_mm"] = round(z_solids[0][1] - z_solids[0][0], 4)
 
@@ -544,6 +552,26 @@ def analyze_cavity_evidence(shape) -> dict[str, Any]:
     measured["horizontal_probe_z_mm"] = round(cavity_z_mid, 4)
     measured["horizontal_x_solid_intervals_mm"] = probe_x["solid_intervals"]
     measured["horizontal_y_solid_intervals_mm"] = probe_y["solid_intervals"]
+
+    # Check if center at cavity_z_mid is in air and enclosed by opposing side walls
+    center_in_air_at_probe = not _point_in_any_solid(solids, cx, cy, cavity_z_mid)
+    x_has_neg_wall = any(iv[1] <= cx + 1e-3 for iv in probe_x["solid_intervals"])
+    x_has_pos_wall = any(iv[0] >= cx - 1e-3 for iv in probe_x["solid_intervals"])
+    y_has_neg_wall = any(iv[1] <= cy + 1e-3 for iv in probe_y["solid_intervals"])
+    y_has_pos_wall = any(iv[0] >= cy - 1e-3 for iv in probe_y["solid_intervals"])
+    enclosed_horizontally_x = center_in_air_at_probe and x_has_neg_wall and x_has_pos_wall
+    enclosed_horizontally_y = center_in_air_at_probe and y_has_neg_wall and y_has_pos_wall
+
+    side_open_directions: list[str] = []
+    if center_in_air_at_probe:
+        if not x_has_neg_wall:
+            side_open_directions.append("-x")
+        if not x_has_pos_wall:
+            side_open_directions.append("+x")
+        if not y_has_neg_wall:
+            side_open_directions.append("-y")
+        if not y_has_pos_wall:
+            side_open_directions.append("+y")
 
     wall_samples: list[float] = []
     if len(probe_x["solid_intervals"]) >= 2:
@@ -569,6 +597,7 @@ def analyze_cavity_evidence(shape) -> dict[str, Any]:
     ring_closed_count = sum(1 for p in ring_probes if p["starts_at_bottom"])
     ring_internal_gap_count = sum(1 for p in ring_probes if p["has_internal_gap"])
 
+    opening_direction: str | None = None
     unverified_notes: list[str] = []
     if total_internal_voids > 0:
         classification = "sealed_internal_void"
@@ -579,6 +608,7 @@ def analyze_cavity_evidence(shape) -> dict[str, Any]:
         )
     elif center_open_underside or (ring_open_count >= 2 and not center_starts_at_bottom):
         classification = "open_cavity"
+        opening_direction = "-z"
         underside_closure = "open" if not center_starts_at_bottom else "mixed_or_partial"
         headroom_str = (
             f" Measured center headroom is {measured['underside_cavity_headroom_mm']:g} mm"
@@ -595,6 +625,29 @@ def analyze_cavity_evidence(shape) -> dict[str, Any]:
             f"Open underside cavity confirmed in saved geometry (no closing bottom face at Z={zmin:g} mm)."
             f"{headroom_str}{wall_str}"
         )
+    elif center_open_top_recess and (enclosed_horizontally_x or enclosed_horizontally_y):
+        classification = "open_cavity"
+        opening_direction = "+z"
+        underside_closure = "closed_by_face"
+        depth = round(zmax - z_solids[0][1], 4)
+        measured["top_cavity_depth_mm"] = depth
+        summary = (
+            f"Open top cavity confirmed in saved geometry (opens at +Z; bottom face closes Z={zmin:g} mm). "
+            f"Measured center cavity depth is {depth:g} mm with "
+            f"{measured['bottom_wall_thickness_at_center_mm']:g} mm bottom floor thickness."
+        )
+    elif (center_has_internal_gap or ring_internal_gap_count >= 2) and side_open_directions and (
+        enclosed_horizontally_x or enclosed_horizontally_y or x_has_neg_wall or x_has_pos_wall or y_has_neg_wall or y_has_pos_wall
+    ):
+        classification = "open_cavity"
+        opening_direction = side_open_directions[0]
+        measured["side_open_directions"] = side_open_directions
+        underside_closure = "closed_by_face" if center_starts_at_bottom else "mixed_or_partial"
+        dirs_label = ", ".join(d.upper() for d in side_open_directions)
+        summary = (
+            f"Side-opening cavity confirmed in saved geometry (opens toward {dirs_label}; "
+            f"bottom face closes Z={zmin:g} mm, 0 sealed internal void shells)."
+        )
     elif center_has_internal_gap or ring_internal_gap_count >= 2:
         classification = "enclosed_or_bridged_cavity"
         underside_closure = "closed_by_face" if center_starts_at_bottom else "mixed_or_partial"
@@ -602,7 +655,15 @@ def analyze_cavity_evidence(shape) -> dict[str, Any]:
             f"Internal air gap detected above a closing lower wall at Z={zmin:g} mm "
             f"(internal_void_shell_count={total_internal_voids})."
         )
-    elif center_starts_at_bottom and len(z_solids) == 1 and ring_open_count == 0 and len(probe_x["solid_intervals"]) <= 1 and len(probe_y["solid_intervals"]) <= 1:
+    elif (
+        center_starts_at_bottom
+        and center_reaches_top
+        and len(z_solids) == 1
+        and ring_open_count == 0
+        and ring_internal_gap_count == 0
+        and len(probe_x["solid_intervals"]) <= 1
+        and len(probe_y["solid_intervals"]) <= 1
+    ):
         classification = "solid_filled"
         underside_closure = "closed_by_face"
         summary = (
@@ -644,6 +705,7 @@ def analyze_cavity_evidence(shape) -> dict[str, Any]:
         "internal_void_shell_count": total_internal_voids,
         "internal_voids": internal_voids,
         "underside_closure": underside_closure,
+        **({"opening_direction": opening_direction} if opening_direction is not None else {}),
         "measured_facts": measured,
         "ring_probes": ring_probes,
         "unverified_notes": unverified_notes,

@@ -87,6 +87,64 @@ def test_parse_section_spec_and_build_viewer_config():
     cfg_off = build_viewer_config(section_spec="off")
     assert cfg_off["section"] == {"enabled": False}
 
+    # Comment 2 regressions:
+    # - Omitting 'enabled' in ViewerConfig.section defaults enabled=True.
+    from agentcad.viewer_config import normalize_viewer_config
+    norm_partial = normalize_viewer_config({"section": {"axis": "x", "offset_mm": 0.0}})
+    assert norm_partial["section"] == {"enabled": True, "axis": "x", "offset_mm": 0.0}
+
+    # - Overriding config_json section with --section x does not leak stale offset_mm.
+    cfg_override = build_viewer_config(
+        config_json='{"section": {"axis": "z", "offset_mm": 15.0}}',
+        section_spec="x",
+    )
+    assert cfg_override["section"] == {"enabled": True, "axis": "x", "flip": False}
+    assert "offset_mm" not in cfg_override["section"]
+
+    # - Passing --no-section-flip / --section-flip alone without a section errors instead of enabling sectioning.
+    with pytest.raises(ValueError, match="requires --section"):
+        build_viewer_config(section_flip=False)
+    with pytest.raises(ValueError, match="requires --section"):
+        build_viewer_config(section_flip=True)
+    with pytest.raises(ValueError, match="disabled section"):
+        build_viewer_config(config_json='{"section": {"enabled": false}}', section_flip=True)
+
+
+def test_open_top_side_open_and_stepped_cavity_classifications():
+    """Comment 1 regressions: open-top bowls/cups, side-opening sleeves, and stepped solids
+    are never falsely classified as solid_filled."""
+    # 1. Open-top recessed bowl / tray (solid base [-10, 1], open top cavity [1, 10])
+    bowl = Box(50, 50, 20) - Pos(0, 0, 6) * Box(44, 44, 10)
+    ev_bowl = analyze_cavity_evidence(bowl.wrapped)
+    assert ev_bowl["classification"] == "open_cavity"
+    assert ev_bowl["opening_direction"] == "+z"
+    assert ev_bowl["underside_closure"] == "closed_by_face"
+    assert ev_bowl["measured_facts"]["top_cavity_depth_mm"] == pytest.approx(9.0, abs=0.05)
+    assert ev_bowl["measured_facts"]["bottom_wall_thickness_at_center_mm"] == pytest.approx(11.0, abs=0.05)
+    assert ev_bowl["measured_facts"]["side_wall_thickness_x_mm"] == pytest.approx([3.0, 3.0], abs=0.05)
+
+    # 2. Deep upright hollow cup / scoop holder
+    cup = Box(50, 50, 40) - Pos(0, 0, 3) * Box(44, 44, 40)
+    ev_cup = analyze_cavity_evidence(cup.wrapped)
+    assert ev_cup["classification"] == "open_cavity"
+    assert ev_cup["opening_direction"] == "+z"
+    assert ev_cup["underside_closure"] == "closed_by_face"
+    assert ev_cup["measured_facts"]["top_cavity_depth_mm"] == pytest.approx(37.0, abs=0.05)
+    assert ev_cup["measured_facts"]["bottom_wall_thickness_at_center_mm"] == pytest.approx(3.0, abs=0.05)
+
+    # 3. Side-opening sleeve (+X open)
+    sleeve = Box(40, 40, 40) - Pos(4, 0, 0) * Box(40, 34, 34)
+    ev_sleeve = analyze_cavity_evidence(sleeve.wrapped)
+    assert ev_sleeve["classification"] == "open_cavity"
+    assert ev_sleeve["opening_direction"] == "+x"
+    assert ev_sleeve["underside_closure"] == "closed_by_face"
+
+    # 4. Stepped solid (center height 10 mm < overall bbox height 18 mm)
+    stepped = Box(50, 50, 10) + Pos(18, 18, 8) * Box(10, 10, 10)
+    ev_stepped = analyze_cavity_evidence(stepped.wrapped)
+    assert ev_stepped["classification"] == "indeterminate"
+    assert "from Z=-5 mm to Z=13 mm" not in ev_stepped["summary"]
+
 
 def test_three_lid_fixtures_cavity_and_section_discrimination(isolated_dir):
     """#332: Saved-geometry cavity analysis and B-rep sectioning cleanly separate

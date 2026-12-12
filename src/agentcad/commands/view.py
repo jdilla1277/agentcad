@@ -2034,14 +2034,49 @@ function surfaceCommentHit(event) {
   const raycaster = new THREE.Raycaster();
   raycaster.setFromCamera(pointer, camera);
   const activePlane = sectionState.enabled ? activeSectionPlaneForModel(active.model) : null;
-  const hit = raycaster.intersectObject(active.model, true)
-    .find(entry => (
-      entry.object.isMesh
-      && !entry.object.userData.isSectionHelper
-      && objectIsVisible(entry.object)
-      && (!activePlane || activePlane.distanceToPoint(entry.point) >= -1e-4)
-    ));
-  return { active, hit };
+  const rawHits = raycaster.intersectObject(active.model, true)
+    .filter(entry => entry.object.isMesh && !entry.object.userData.isSectionHelper && objectIsVisible(entry.object));
+  if (!activePlane) {
+    return { active, hit: rawHits[0] || null };
+  }
+  const keptHits = rawHits.filter(entry => activePlane.distanceToPoint(entry.point) >= -1e-4);
+  if (currentMode !== 'overlay') {
+    const capPoint = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(activePlane, capPoint)) {
+      const tPlane = raycaster.ray.origin.distanceTo(capPoint);
+      const firstKeptByMesh = new Map();
+      for (const entry of keptHits) {
+        if (!firstKeptByMesh.has(entry.object)) firstKeptByMesh.set(entry.object, entry);
+      }
+      let capMeshSource = null;
+      for (const [mesh, entry] of firstKeptByMesh.entries()) {
+        if (meshIsGhosted(mesh) || !entry.face) continue;
+        const worldFaceNormal = entry.face.normal.clone().transformDirection(mesh.matrixWorld).normalize();
+        if (worldFaceNormal.dot(raycaster.ray.direction) > 0) {
+          capMeshSource = mesh;
+          break;
+        }
+      }
+      const firstFront = keptHits.find(entry => {
+        if (!entry.face) return true;
+        const worldFaceNormal = entry.face.normal.clone().transformDirection(entry.object.matrixWorld).normalize();
+        return worldFaceNormal.dot(raycaster.ray.direction) <= 0;
+      }) || null;
+      if (capMeshSource && (!firstFront || tPlane <= firstFront.distance + 1e-4)) {
+        return {
+          active,
+          hit: {
+            point: capPoint,
+            object: capMeshSource,
+            distance: tPlane,
+            face: null,
+            worldNormal: activePlane.normal.clone().negate(),
+          },
+        };
+      }
+    }
+  }
+  return { active, hit: keptHits[0] || null };
 }
 
 function onSurfaceCommentMove(event) {
@@ -2075,9 +2110,11 @@ function onSurfaceCommentClick(event) {
     return;
   }
   const local = active.model.worldToLocal(hit.point.clone());
-  const worldNormal = hit.face
-    ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
-    : new THREE.Vector3(0, 1, 0);
+  const worldNormal = hit.worldNormal
+    ? hit.worldNormal.clone()
+    : (hit.face
+      ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
+      : new THREE.Vector3(0, 1, 0));
   const roleParts = commentPartsForRole(active.role);
   const rawPartId = hit.object.userData.partId || detectPartId(hit.object, roleParts)
     || closestVisiblePartId(event.clientX, event.clientY, active);
@@ -3761,7 +3798,7 @@ function applyViewerConfig(config, { reset = false } = {}) {
     if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
     resetBaselinePartState();
     applyPartState();
-    setSectionState({ enabled: false });
+    setSectionState({ enabled: false }, { replace: true });
     setCommentPanel(false, { preserveCamera: true });
     renderAgentHandoffBanner(null);
     fitCamera();
@@ -3871,9 +3908,9 @@ function applyViewerConfig(config, { reset = false } = {}) {
   const prevPanels = prevConfig && prevConfig.panels ? prevConfig.panels : {};
   const nextPanels = config.panels && typeof config.panels === 'object' ? config.panels : {};
   if (config.section && typeof config.section === 'object') {
-    setSectionState(config.section);
-  } else if (prevConfig && prevConfig.section && prevConfig.section.enabled) {
-    setSectionState({ enabled: false });
+    setSectionState(config.section, { replace: true });
+  } else if (sectionState.enabled) {
+    setSectionState({ enabled: false }, { replace: true });
   }
   if (typeof nextPanels.spec_open === 'boolean') {
     if (nextPanels.spec_open) {
@@ -4224,11 +4261,29 @@ const sectionScenes = [
   createSectionSceneEntry(sceneOverlay, () => [overlayModelA, overlayModelB].filter(Boolean), { stencilCap: false }),
 ];
 
+function unionCadBounds(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    x: [Math.min(a.x[0], b.x[0]), Math.max(a.x[1], b.x[1])],
+    y: [Math.min(a.y[0], b.y[0]), Math.max(a.y[1], b.y[1])],
+    z: [Math.min(a.z[0], b.z[0]), Math.max(a.z[1], b.z[1])],
+  };
+}
+
 function activeCadBounds() {
-  const model = activeSceneModelForCamera();
-  const bounds = model?.userData?.cadBounds
-    || reviewModelB?.userData?.cadBounds
-    || reviewModelA?.userData?.cadBounds;
+  let bounds = null;
+  if (hasB && (currentMode === 'overlay' || currentMode === 'side-by-side')) {
+    bounds = unionCadBounds(
+      reviewModelA?.userData?.cadBounds || reviewSplitModelA?.userData?.cadBounds || overlayModelA?.userData?.cadBounds,
+      reviewModelB?.userData?.cadBounds || reviewSplitModelB?.userData?.cadBounds || overlayModelB?.userData?.cadBounds,
+    );
+  } else {
+    const model = activeSceneModelForCamera();
+    bounds = model?.userData?.cadBounds
+      || reviewModelB?.userData?.cadBounds
+      || reviewModelA?.userData?.cadBounds;
+  }
   if (bounds) {
     return {
       x: [Number(bounds.x[0].toFixed(4)), Number(bounds.x[1].toFixed(4))],
@@ -4428,27 +4483,51 @@ function updateSectionControlsUI() {
   updateTopbarMetrics();
 }
 
-function setSectionState(next = {}) {
+function setSectionState(next = {}, { replace = false } = {}) {
   if (!next || typeof next !== 'object') return;
   const prevAxis = sectionState.axis;
-  if (typeof next.axis === 'string' && ['x', 'y', 'z'].includes(next.axis.toLowerCase())) {
-    sectionState.axis = next.axis.toLowerCase();
-  }
-  if (typeof next.flip === 'boolean') {
-    sectionState.flip = next.flip;
-  }
-  if (typeof next.offset_mm === 'number' && Number.isFinite(next.offset_mm)) {
-    sectionState.offset_mm = next.offset_mm;
-    sectionState.offsetInitialized = true;
-  } else if (next.axis && next.axis.toLowerCase() !== prevAxis && next.offset_mm === undefined) {
-    const [lo, hi] = activeCadBounds()[sectionState.axis] || [-50, 50];
-    sectionState.offset_mm = Number(((lo + hi) / 2).toFixed(2));
-    sectionState.offsetInitialized = true;
-  }
-  if (typeof next.enabled === 'boolean') {
-    sectionState.enabled = next.enabled;
-    if (!next.enabled && next.offset_mm === undefined) {
+  if (replace) {
+    const nextEnabled = typeof next.enabled === 'boolean'
+      ? next.enabled
+      : Boolean(next.axis !== undefined || next.offset_mm !== undefined || next.flip !== undefined);
+    if (!nextEnabled) {
+      sectionState.enabled = false;
+      sectionState.axis = 'x';
+      sectionState.flip = false;
       sectionState.offsetInitialized = false;
+    } else {
+      sectionState.enabled = true;
+      sectionState.axis = (typeof next.axis === 'string' && ['x', 'y', 'z'].includes(next.axis.toLowerCase()))
+        ? next.axis.toLowerCase()
+        : 'x';
+      sectionState.flip = typeof next.flip === 'boolean' ? next.flip : false;
+      if (typeof next.offset_mm === 'number' && Number.isFinite(next.offset_mm)) {
+        sectionState.offset_mm = next.offset_mm;
+        sectionState.offsetInitialized = true;
+      } else {
+        sectionState.offsetInitialized = false;
+      }
+    }
+  } else {
+    if (typeof next.axis === 'string' && ['x', 'y', 'z'].includes(next.axis.toLowerCase())) {
+      sectionState.axis = next.axis.toLowerCase();
+    }
+    if (typeof next.flip === 'boolean') {
+      sectionState.flip = next.flip;
+    }
+    if (typeof next.offset_mm === 'number' && Number.isFinite(next.offset_mm)) {
+      sectionState.offset_mm = next.offset_mm;
+      sectionState.offsetInitialized = true;
+    } else if (next.axis && next.axis.toLowerCase() !== prevAxis && next.offset_mm === undefined) {
+      const [lo, hi] = activeCadBounds()[sectionState.axis] || [-50, 50];
+      sectionState.offset_mm = Number(((lo + hi) / 2).toFixed(2));
+      sectionState.offsetInitialized = true;
+    }
+    if (typeof next.enabled === 'boolean') {
+      sectionState.enabled = next.enabled;
+      if (!next.enabled && next.offset_mm === undefined) {
+        sectionState.offsetInitialized = false;
+      }
     }
   }
   const hasModel = Boolean(reviewModelA || reviewModelB);

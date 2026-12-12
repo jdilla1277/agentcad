@@ -213,3 +213,126 @@ def test_interactive_stencil_section_and_live_config(engine, runner, isolated_di
         finally:
             browser.close()
             live.stop_service()
+
+
+@pytest.mark.browser
+@pytest.mark.timeout(240)
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_section_review_regressions_cap_pin_config_and_comparison_bounds(engine, runner, isolated_dir, monkeypatch):
+    """Regressions for PR #338 review:
+    - Omitting `enabled` in ViewerConfig.section enables sectioning; replacement configs
+      reset omitted axis/offset/flip and disable manually enabled sectioning.
+    - Clicking an opaque stencil cut cap pins the cut plane (point on X=0, normal +X,
+      cut part_id) rather than raycasting through to the invisible back wall or rear part.
+    - Overlay and Side-by-side slider bounds union Previous (Model A) and Current (Model B)."""
+    if os.environ.get("AGENTCAD_BROWSER_SMOKE") != "1":
+        pytest.skip("set AGENTCAD_BROWSER_SMOKE=1")
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    _invoke(runner, "init", "--name", "section-regressions", "--no-agent-setup")
+
+    # v1 (Previous): wider X in [-27, 10]
+    (isolated_dir / "blocks.py").write_text(
+        'from build123d import Box, Pos\n'
+        'show_object(Pos(-8.5, 0, 10) * Box(37, 16, 20), id="front_block", name="Front Block")\n'
+    )
+    _invoke(runner, "run", "blocks.py", "--label", "wide-prev", "--no-preview", "--no-diff", "--no-daemon")
+
+    # v2 (Current): narrower X in [-20, 8]: front_block X in [-8, +8] and occluded back_block X in [-20, -10]
+    (isolated_dir / "blocks.py").write_text(
+        'from build123d import Box, Pos\n'
+        'show_object(Pos(0, 0, 10) * Box(16, 16, 20), id="front_block", name="Front Block")\n'
+        'show_object(Pos(-15, 0, 10) * Box(10, 16, 20), id="back_block", name="Back Block")\n'
+    )
+    v2 = _invoke(runner, "run", "blocks.py", "--label", "two-blocks", "--no-preview", "--no-daemon")
+
+    with sync_playwright() as playwright:
+        browser = getattr(playwright, engine).launch(headless=True)
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(v2["project_viewer"]["url"])
+            frame = _wait_for_active_frame(page)
+            frame.click("#pause-btn")
+
+            # 1. Partial JSON section (omitting `enabled`) enables sectioning cleanly.
+            _invoke(
+                runner, "viewer", "configure",
+                "--config-json", '{"mode":"single-b","section":{"axis":"x","offset_mm":0.0},"camera":{"preset":"right"}}',
+                "--no-open",
+            )
+            page.wait_for_function(
+                "() => { const f = document.querySelector('#frames iframe:not(.pending)'); "
+                "const s = f?.contentWindow?.agentcadViewer?.debugState(); "
+                "return Boolean(s && s.section?.enabled === true && s.section?.axis === 'x' && Math.abs(s.section?.offset_mm) < 0.05); }",
+                timeout=15_000,
+            )
+            frame = _wait_for_active_frame(page)
+            frame.wait_for_timeout(120)
+
+            # 2. Clicking the opaque X=0 orange cut cap pins X=0 with +X outward normal on front_block
+            # (NOT the far back exterior wall X=-8 with -X normal or the occluded back_block).
+            frame.click("#comment-toggle-btn")
+            frame.click("#new-comment-btn")
+            box = frame.locator("#canvas").bounding_box()
+            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            frame.locator("#comment-composer.open").wait_for(timeout=10_000)
+            anchor = frame.evaluate("window.agentcadViewer.reviewDebugState().pending_anchor")
+            assert abs(anchor["point_mm"][0] - 0.0) < 0.25, f"Expected cut cap X≈0, got {anchor}"
+            assert anchor["normal"][0] > 0.9, f"Expected outward +X cap normal, got {anchor}"
+            assert anchor["part_id"] == "front_block", f"Expected front_block, got {anchor}"
+            frame.click("#cancel-comment-btn")
+            frame.click("#close-comments-btn")
+
+            # 3. Consecutive configure calls replace omitted section fields instead of keeping stale ones.
+            _invoke(runner, "viewer", "configure", "--mode", "single-b", "--section", "x=5", "--section-flip", "--no-open")
+            page.wait_for_function(
+                "() => { const f = document.querySelector('#frames iframe:not(.pending)'); "
+                "const s = f?.contentWindow?.agentcadViewer?.debugState(); "
+                "return Boolean(s && s.section?.enabled === true && Math.abs(s.section?.offset_mm - 5) < 0.05 && s.section?.flip === true); }",
+                timeout=15_000,
+            )
+            _invoke(runner, "viewer", "configure", "--mode", "single-b", "--section", "x", "--no-open")
+            page.wait_for_function(
+                "() => { const f = document.querySelector('#frames iframe:not(.pending)'); "
+                "const s = f?.contentWindow?.agentcadViewer?.debugState(); "
+                "return Boolean(s && s.section?.enabled === true && s.section?.flip === false && Math.abs(s.section?.offset_mm - (-6.0)) < 0.2); }",
+                timeout=15_000,
+            )
+
+            # 4. Manually enabling Section is cleared by a subsequent replacement config omitting `section`.
+            _invoke(runner, "viewer", "configure", "--reset-config", "--no-open")
+            page.wait_for_function(
+                "() => { const f = document.querySelector('#frames iframe:not(.pending)'); "
+                "return f?.contentWindow?.agentcadViewer?.debugState()?.section?.enabled === false; }",
+                timeout=15_000,
+            )
+            frame = _wait_for_active_frame(page)
+            frame.click("#section-btn")
+            assert frame.evaluate("window.agentcadViewer.debugState().section.enabled") is True
+            _invoke(runner, "viewer", "configure", "--camera", "top", "--no-open")
+            page.wait_for_function(
+                "() => { const f = document.querySelector('#frames iframe:not(.pending)'); "
+                "return f?.contentWindow?.agentcadViewer?.debugState()?.section?.enabled === false; }",
+                timeout=15_000,
+            )
+
+            # 5. Overlay and Side-by-side slider bounds union Previous (X in [-27, 10]) and Current ([-20, 8]).
+            frame = _wait_for_active_frame(page)
+            for mode_btn in ("#btn-overlay", "#btn-side"):
+                frame.click(mode_btn)
+                frame.wait_for_timeout(100)
+                if not frame.evaluate("window.agentcadViewer.debugState().section.enabled"):
+                    frame.click("#section-btn")
+                bounds_x = frame.evaluate("window.agentcadViewer.debugState().section.bounds.x")
+                assert bounds_x[0] <= -26.9 and bounds_x[1] >= 9.9, f"Expected union X bounds [-27, 10] in {mode_btn}, got {bounds_x}"
+                slider_min = float(frame.locator("#section-offset").get_attribute("min"))
+                slider_max = float(frame.locator("#section-offset").get_attribute("max"))
+                assert slider_min <= -27.0 and slider_max >= 10.0, f"Slider clamped in {mode_btn}: [{slider_min}, {slider_max}]"
+
+            assert not errors
+        finally:
+            browser.close()
+            live.stop_service()

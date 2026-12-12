@@ -254,6 +254,7 @@ def normalize_viewer_config(
         if "flip" in sec and sec["flip"] is not None:
             norm_sec["flip"] = _require_bool(sec["flip"], "section.flip")
         if norm_sec:
+            norm_sec.setdefault("enabled", True)
             result["section"] = norm_sec
 
     if "panels" in raw and raw["panels"] is not None:
@@ -431,16 +432,15 @@ def build_viewer_config(
 
     if section_spec is not None:
         parsed_section = parse_section_spec(section_spec, flip=section_flip)
-        sec: dict[str, Any] = dict(merged.get("section") or {})
-        if parsed_section.get("enabled") is False:
-            sec = {"enabled": False}
-        else:
-            sec.update(parsed_section)
-        merged["section"] = sec
+        merged["section"] = {"enabled": False} if parsed_section.get("enabled") is False else parsed_section
     elif section_flip is not None:
-        sec = dict(merged.get("section") or {})
+        existing_sec = merged.get("section")
+        if not isinstance(existing_sec, dict) or not existing_sec:
+            raise ValueError("--section-flip / --no-section-flip requires --section or a config section.")
+        if existing_sec.get("enabled") is False:
+            raise ValueError("Cannot combine --section-flip / --no-section-flip with a disabled section.")
+        sec = dict(existing_sec)
         sec["flip"] = bool(section_flip)
-        sec.setdefault("enabled", True)
         merged["section"] = sec
 
     handoff: dict[str, Any] = dict(merged.get("handoff") or {})
