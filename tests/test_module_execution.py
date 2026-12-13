@@ -57,3 +57,15 @@ def test_module_execution_help_exits_zero(module):
     result = _run_module(module, "--help")
     assert result.returncode == 0
     assert "Usage" in result.stdout
+
+@pytest.mark.parametrize('module',['agentcad','agentcad.cli'])
+def test_module_failed_test_checkout_has_a_nonzero_process_exit(module,monkeypatch):
+    monkeypatch.setenv('AGENTCAD_API_URL','https://api.example.test')
+    monkeypatch.setenv('AGENTCAD_API_KEY','acad_sk_'+'d'*24+'.'+'s'*43)
+    monkeypatch.delenv('AGENTCAD_KEY_ID',raising=False)
+    monkeypatch.delenv('AGENTCAD_KEY_SECRET',raising=False)
+    # Rejected locally before any network request. A shell must not mistake
+    # this structured financial-operation error for successful checkout.
+    result=_run_module(module,'cloud','billing','top-up','--amount-usd','1','--idempotency-key','local-rejected-key','--accept-credit-terms','credit-terms-v1','--test-mode')
+    assert result.returncode!=0
+    assert json.loads(result.stdout)['reason']=='invalid_top_up'
