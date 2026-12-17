@@ -440,3 +440,38 @@ def test_render_workspace_parameter_and_delivery_retry_are_discoverable():
     assert 'delivery_dir' in tools['render'].inputSchema['properties']
     assert tools['deliver_image'].inputSchema['additionalProperties'] is False
     assert 'delivery_dir' not in tools['cloud_render'].inputSchema['properties']
+
+
+def test_mcp_instructions_include_workflow_scope_and_agent_docs():
+    instructions = mcp.instructions or ""
+    for needle in (
+        "Inspect -> Specify -> Build -> Validate -> Deliver",
+        "build123d",
+        "delivery_readiness.ready",
+        "https://agentcad.dev/agents",
+        "https://agentcad.dev/llms.txt",
+        "delivery_dir",
+    ):
+        assert needle in instructions, f"Missing expected instruction guidance: {needle}"
+
+
+def test_every_mcp_tool_declares_explicit_annotations():
+    import asyncio
+    tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+    assert tools, "Expected registered MCP tools"
+    for name, tool in tools.items():
+        ann = tool.annotations
+        assert ann is not None, f"Tool {name} is missing ToolAnnotations"
+        assert ann.readOnlyHint is not None, f"Tool {name} missing readOnlyHint"
+        assert ann.destructiveHint is not None, f"Tool {name} missing destructiveHint"
+        assert ann.idempotentHint is not None, f"Tool {name} missing idempotentHint"
+        assert ann.openWorldHint is not None, f"Tool {name} missing openWorldHint"
+
+    for ro_name in ("docs", "context", "measure", "check_spec", "run_status", "cloud_projects", "cloud_job", "review_list"):
+        assert tools[ro_name].annotations.readOnlyHint is True, ro_name
+        assert tools[ro_name].annotations.destructiveHint is False, ro_name
+
+    for mut_name in ("run", "cloud_run", "cloud_inspect", "cloud_create_project"):
+        assert tools[mut_name].annotations.readOnlyHint is False, mut_name
+
+    assert tools["cloud_retention_set"].annotations.destructiveHint is True
