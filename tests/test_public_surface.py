@@ -29,10 +29,10 @@ SURFACE_PATH = Path(__file__).parent / "fixtures" / "public_surface.json"
 
 SITE_REMINDER = (
     "The CLI's public surface changed. That surface is mirrored by hand on "
-    "https://agentcad.dev/docs (app/docs/page.tsx in jdilla1277/agentcad-internal), "
-    "so this is not just a fixture bump:\n"
+    "https://agentcad.dev/docs (app/docs/page.tsx and app/_docs/agent-surface.ts "
+    "in jdilla1277/agentcad-internal), so this is not just a fixture bump:\n"
     "  1. AGENTCAD_UPDATE_SURFACE=1 pytest tests/test_public_surface.py\n"
-    "  2. Update the site's command reference and section list to match.\n"
+    "  2. Update the site's command reference, DOCS_REFERENCE_MD, and section list to match.\n"
     "  3. Tick the docs-parity box in prd/release_runbook.md Step 5."
 )
 

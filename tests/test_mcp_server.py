@@ -467,11 +467,21 @@ def test_every_mcp_tool_declares_explicit_annotations():
         assert ann.idempotentHint is not None, f"Tool {name} missing idempotentHint"
         assert ann.openWorldHint is not None, f"Tool {name} missing openWorldHint"
 
-    for ro_name in ("docs", "context", "measure", "check_spec", "run_status", "cloud_projects", "cloud_job", "review_list"):
+    for ro_name in ("docs", "context", "measure", "changes_list", "run_status", "cloud_projects", "cloud_job", "review_list", "review_show"):
         assert tools[ro_name].annotations.readOnlyHint is True, ro_name
         assert tools[ro_name].annotations.destructiveHint is False, ro_name
 
-    for mut_name in ("run", "cloud_run", "cloud_inspect", "cloud_create_project"):
+    for mut_name in ("run", "check_spec", "cloud_run", "cloud_inspect", "cloud_create_project", "cloud_download", "cloud_change_download", "feedback"):
         assert tools[mut_name].annotations.readOnlyHint is False, mut_name
+
+    assert tools["check_spec"].annotations.idempotentHint is True
+    assert tools["cloud_download"].annotations.idempotentHint is False
+    assert tools["cloud_change_download"].annotations.idempotentHint is False
+
+    for local_name in ("docs", "context", "measure", "run", "check_spec", "review_list"):
+        assert tools[local_name].annotations.openWorldHint is False, local_name
+
+    for ext_name in ("feedback", "cloud_projects", "cloud_billing_top_up", "cloud_run", "cloud_download", "cloud_retention_set"):
+        assert tools[ext_name].annotations.openWorldHint is True, ext_name
 
     assert tools["cloud_retention_set"].annotations.destructiveHint is True
