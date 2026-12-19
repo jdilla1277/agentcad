@@ -14,7 +14,7 @@ from agentcad.comparison_phases import ComparisonPhaseRecorder
 #   - single-a        → one model, orbit/zoom (current `agentcad view FILE` behavior)
 #   - single-b        → second/comparison model alone
 #   - side-by-side    → two viewports, synchronized camera
-#   - overlay         → both models tinted (green A, red B), opacity sliders
+#   - overlay         → both models tinted (blue A, orange B), opacity sliders
 #   - agent-view      → shows agent-visible images and structured handoff state
 #   - spec            → docked measurement/spec review panel with 3D highlights
 #
@@ -42,6 +42,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="__FAVICON_URL__">
 <title>agentcad viewer</title>
 <style>
   body { margin: 0; overflow: hidden; background: #efefef; font-family: monospace; }
@@ -76,7 +77,16 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #modes button:hover { background: rgba(0,0,0,0.05); }
   #modes button.active { background: #333; color: #fff; }
   #modes button.spec.active { background: #1b75bb; color: #fff; }
-  #modes button.disabled { opacity: 0.25; cursor: not-allowed; }
+  #modes button.disabled { opacity: 0.32; cursor: not-allowed; }
+  #modes button.disabled:hover { background: rgba(0,0,0,0.03); }
+  #mode-tooltip {
+    position: fixed; z-index: 60; display: none; pointer-events: none;
+    max-width: min(320px, calc(100vw - 24px));
+    padding: 8px 10px; border-radius: 6px;
+    background: #1f2933; color: #f8fafc;
+    font: 11px/1.45 system-ui, -apple-system, sans-serif;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.22);
+  }
   .label {
     color: #333;
     padding: 4px 10px; background: rgba(255,255,255,0.88);
@@ -179,6 +189,9 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #parts-view .changes { margin-bottom: 18px; padding: 14px; border: 1px solid #d9dee7; border-radius: 7px; background: #f8fafc; }
   #parts-view .changes h4 { margin-top: 0; }
   #parts-view .change-summary { margin: 0 0 10px; color: #222; font-size: 13px; font-weight: 700; }
+  #parts-view .parts-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; margin-top: 8px; }
+  #parts-view .parts-col h4 { margin-top: 0; }
+  #parts-view .parts-col.previous ol { color: #52606d; }
   #parts-view .change-empty { margin: 0; color: #667085; font-size: 12px; }
   #parts-view .change-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
   #parts-view .change-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.4; }
@@ -447,12 +460,12 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   #overlay-pin-target button.active { background: #1b75bb; border-color: #78c8ff; font-weight: 700; }
   #overlay-pin-target button:disabled { opacity: 0.35; cursor: not-allowed; }
   #comment-target-preview[data-target-role="a"] {
-    background: rgba(76,175,80,.3);
-    box-shadow: 0 0 0 3px #4caf50, 0 3px 12px rgba(0,0,0,.35);
+    background: rgba(0,114,178,.28);
+    box-shadow: 0 0 0 3px #0072b2, 0 3px 12px rgba(0,0,0,.35);
   }
   #comment-target-preview[data-target-role="b"] {
-    background: rgba(229,57,53,.28);
-    box-shadow: 0 0 0 3px #e53935, 0 3px 12px rgba(0,0,0,.35);
+    background: rgba(230,159,0,.28);
+    box-shadow: 0 0 0 3px #e69f00, 0 3px 12px rgba(0,0,0,.35);
   }
   #comment-target-preview {
     position: fixed; z-index: 43; display: none; width: 28px; height: 28px;
@@ -588,15 +601,15 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
 <div class="label" id="label-right" style="display:none;"></div>
 <div id="overlay-controls">
   <div class="row">
-    <span class="swatch" style="background:#4caf50;"></span>
+    <span class="swatch" style="background:#0072b2;"></span>
     <label><input type="checkbox" id="visible-a" checked> Previous · <span id="ov-label-a"></span></label>
   </div>
-  <div class="row"><span style="width:12px;"></span>opacity <input type="range" id="opacity-a" min="0" max="100" value="70"></div>
+  <div class="row"><span style="width:12px;"></span>opacity <input type="range" id="opacity-a" min="0" max="100" value="45"></div>
   <div class="row">
-    <span class="swatch" style="background:#e53935;"></span>
+    <span class="swatch" style="background:#e69f00;"></span>
     <label><input type="checkbox" id="visible-b" checked> Current · <span id="ov-label-b"></span></label>
   </div>
-  <div class="row"><span style="width:12px;"></span>opacity <input type="range" id="opacity-b" min="0" max="100" value="70"></div>
+  <div class="row"><span style="width:12px;"></span>opacity <input type="range" id="opacity-b" min="0" max="100" value="75"></div>
 </div>
 <div id="agent-view">
   <div class="panel" id="panel-agent-handoff" style="display:none;">
@@ -631,7 +644,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
   <div class="panel">
     <h3 id="parts-heading">Parts</h3>
     <div class="changes" id="parts-changes" style="display:none;">
-      <h4>What changed</h4>
+      <h4 id="parts-changes-heading">What changed</h4>
       <p class="change-summary" id="parts-change-summary"></p>
       <ul class="change-list" id="parts-change-list"></ul>
       <p class="change-empty" id="parts-change-empty" style="display:none;"></p>
@@ -640,8 +653,16 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
       <h4>Groups</h4>
       <div class="group-list" id="parts-groups"></div>
     </div>
-    <h4 id="parts-list-heading" style="display:none;">Parts</h4>
-    <ol id="parts-list"></ol>
+    <div id="parts-compare" class="parts-compare">
+      <div class="parts-col current">
+        <h4 id="parts-list-heading" style="display:none;">Parts</h4>
+        <ol id="parts-list"></ol>
+      </div>
+      <div class="parts-col previous" id="parts-previous-col" style="display:none;">
+        <h4 id="parts-previous-heading">Previous</h4>
+        <ol id="parts-previous-list"></ol>
+      </div>
+    </div>
   </div>
 </div>
 <div id="part-controls">
@@ -744,6 +765,7 @@ _HTML_UNIFIED = r"""<!DOCTYPE html>
 </div>
 <div id="comment-target-preview"></div>
 <div id="comment-pins"></div>
+<div id="mode-tooltip" role="tooltip"></div>
 <aside id="comments-panel">
   <div class="head"><h2>Review comments</h2><button id="close-comments-btn" title="Close">Close</button></div>
   <div id="comment-tools">
@@ -812,7 +834,8 @@ const PART_REVIEW = __PART_REVIEW_JSON__;
 const VIEWER_CONTEXT = __VIEWER_CONTEXT_JSON__;
 const VIEWER_CONFIG = __VIEWER_CONFIG_JSON__;
 let activeViewerConfig = VIEWER_CONFIG;
-const COMMENT_PARTS = [...new Map([...__COMMENT_PARTS_JSON__, ...PARTS].map(p => [p.id, p])).values()];
+const PREVIOUS_PARTS = __COMMENT_PARTS_JSON__;
+const COMMENT_PARTS = [...new Map([...PREVIOUS_PARTS, ...PARTS].map(p => [p.id, p])).values()];
 
 const hasB = MODEL_B_URL.length > 0;
 const liveProject = parent !== window && new URLSearchParams(location.search).get('live') === '1';
@@ -910,7 +933,7 @@ function restoreLiveState(state, { handoff = false } = {}) {
   if (!state.hasB && hasB && mode === 'single-a') mode = 'single-b';
   if (state.hasB && !hasB && mode === 'single-b') mode = 'single-a';
   const button = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === mode);
-  const fallback = !button || button.disabled;
+  const fallback = !button || isModeButtonDisabled(button);
   setMode(fallback ? (hasB ? 'single-b' : 'single-a') : mode);
   setAutoRotate(false);
   setPanMode(Boolean(state.panEnabled));
@@ -987,27 +1010,80 @@ window.addEventListener('message', event => {
 });
 
 // Disable buttons that lack data
+function isModeButtonDisabled(button) {
+  return Boolean(
+    !button
+    || button.disabled
+    || button.getAttribute('aria-disabled') === 'true'
+    || button.classList.contains('disabled')
+  );
+}
+
+function setupModeTooltips() {
+  const tip = document.getElementById('mode-tooltip');
+  if (!tip) return;
+  let activeBtn = null;
+  const hide = () => {
+    activeBtn = null;
+    tip.style.display = 'none';
+  };
+  const show = (btn) => {
+    const reason = btn.dataset.disabledReason;
+    if (!reason || !isModeButtonDisabled(btn)) {
+      hide();
+      return;
+    }
+    activeBtn = btn;
+    tip.textContent = reason;
+    tip.style.display = 'block';
+    const rect = btn.getBoundingClientRect();
+    const tipRect = tip.getBoundingClientRect();
+    const left = Math.max(12, Math.min(rect.right - tipRect.width, window.innerWidth - tipRect.width - 12));
+    const top = Math.min(rect.bottom + 8, window.innerHeight - tipRect.height - 12);
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  };
+  document.querySelectorAll('#modes button').forEach(btn => {
+    btn.addEventListener('mouseenter', () => show(btn));
+    btn.addEventListener('focus', () => show(btn));
+    btn.addEventListener('mouseleave', () => { if (activeBtn === btn) hide(); });
+    btn.addEventListener('blur', () => { if (activeBtn === btn) hide(); });
+    btn.addEventListener('click', () => { if (isModeButtonDisabled(btn)) show(btn); });
+  });
+  window.addEventListener('resize', hide);
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+}
+
 function setupModeButtons() {
   const disable = (id, reason) => {
     const b = document.getElementById(id);
     b.classList.add('disabled');
-    b.disabled = true;
+    b.setAttribute('aria-disabled', 'true');
+    b.dataset.disabledReason = reason;
     b.title = reason;
   };
   if (!hasB) {
     disable('btn-single-b', 'Open a second model to compare Previous and Current.');
-    disable('btn-side', 'Open two models to use side-by-side comparison.');
-    disable('btn-overlay', 'Open two models to use overlay comparison.');
+    document.getElementById('btn-single-b').style.display = 'none';
+    disable('btn-side', 'Side-by-side compares two revisions in synced split viewports. Open two models to enable.');
+    disable('btn-overlay', 'Overlay superimposes Previous (blue) and Current (orange) in one viewport. Open two models to enable.');
   }
   document.getElementById('btn-single-a').textContent = hasB ? 'Previous' : singleModelRole;
   document.getElementById('btn-single-a').title = hasB ? LABEL_A : `${singleModelRole} · ${LABEL_A}`;
   document.getElementById('btn-single-b').textContent = 'Current';
-  document.getElementById('btn-single-b').title = `Current · ${LABEL_B}`;
-  if (!hasAgentView) {
-    disable('btn-agent', 'Agent view is available when preview images, diff images, or handoff state are embedded.');
+  if (hasB) {
+    document.getElementById('btn-single-b').title = `Current · ${LABEL_B}`;
   }
-  if (!hasPartsView) { disable('btn-parts', 'No named parts or part changes were embedded in this viewer.'); }
-  if (!hasReview) { disable('btn-spec', 'Run view with --measure or --spec to enable Spec check.'); }
+  if (!hasAgentView) {
+    disable('btn-agent', 'Agent view shows the rendered multi-view images and handoff notes visible to the agent. Available when previews or diff renders are embedded.');
+  }
+  if (!hasPartsView) {
+    disable('btn-parts', 'Parts lists named assembly parts and changes between revisions. Available when parts are named with show_object().');
+  }
+  if (!hasReview) {
+    disable('btn-spec', 'Spec check shows dimensional measurements and pass/fail checks against a design spec. Run with --measure or --spec to enable.');
+  }
+  setupModeTooltips();
 
   // Agent-view panels: show only those with data
   setupAgentHandoffPanel();
@@ -1035,7 +1111,7 @@ function setupModeButtons() {
 
   document.querySelectorAll('#modes button').forEach(b => {
     b.addEventListener('click', () => {
-      if (b.disabled) return;
+      if (isModeButtonDisabled(b)) return;
       if (b.dataset.mode === 'spec' && currentMode === 'spec') {
         closeSpecPanel();
         return;
@@ -1207,10 +1283,18 @@ function setupPartHandoff() {
 
 function setupStaticPartsPanel() {
   setupPartChangesPanel();
+  const hasPreviousParts = Boolean(hasB && Array.isArray(PREVIOUS_PARTS) && PREVIOUS_PARTS.length > 0);
   document.getElementById('parts-heading').textContent = hasGroups
     ? `Parts ${PARTS.length} · Groups ${GROUPS.length}`
     : (hasParts ? `Parts (${PARTS.length})` : 'Parts');
-  document.getElementById('parts-list-heading').style.display = hasGroups ? 'block' : 'none';
+  const listHeading = document.getElementById('parts-list-heading');
+  if (hasPreviousParts) {
+    listHeading.textContent = `Current · ${LABEL_B} (${PARTS.length})`;
+    listHeading.style.display = 'block';
+  } else {
+    listHeading.textContent = 'Parts';
+    listHeading.style.display = hasGroups ? 'block' : 'none';
+  }
 
   const groupsSection = document.getElementById('parts-groups-section');
   const groupsList = document.getElementById('parts-groups');
@@ -1223,6 +1307,17 @@ function setupStaticPartsPanel() {
   const list = document.getElementById('parts-list');
   list.innerHTML = '';
   for (const p of PARTS) list.appendChild(makeStaticPartRow(p));
+
+  const prevCol = document.getElementById('parts-previous-col');
+  const prevList = document.getElementById('parts-previous-list');
+  prevList.innerHTML = '';
+  if (hasPreviousParts) {
+    document.getElementById('parts-previous-heading').textContent = `Previous · ${LABEL_A} (${PREVIOUS_PARTS.length})`;
+    for (const p of PREVIOUS_PARTS) prevList.appendChild(makeStaticPartRow(p));
+    prevCol.style.display = 'block';
+  } else {
+    prevCol.style.display = 'none';
+  }
 }
 
 function setupPartChangesPanel() {
@@ -1233,6 +1328,12 @@ function setupPartChangesPanel() {
   }
 
   panel.style.display = 'block';
+  const headingEl = document.getElementById('parts-changes-heading');
+  if (headingEl) {
+    headingEl.textContent = PART_CHANGES.against
+      ? `What changed · Current vs. Previous (${PART_CHANGES.against})`
+      : 'What changed';
+  }
   document.getElementById('parts-change-summary').textContent = PART_CHANGES.summary;
   const list = document.getElementById('parts-change-list');
   const empty = document.getElementById('parts-change-empty');
@@ -2853,6 +2954,16 @@ function applyPartState() {
   for (const p of PARTS) {
     const row = partRows.get(p.id);
     if (row) {
+      if (!p.color) {
+        const swatch = row.querySelector('.swatch');
+        if (swatch) {
+          const partMesh = allPartMeshes().find(m => m.userData.partId === p.id);
+          const origMat = partMesh && (Array.isArray(partMesh.userData.originalMaterial) ? partMesh.userData.originalMaterial[0] : partMesh.userData.originalMaterial);
+          if (origMat && origMat.color && typeof origMat.color.getStyle === 'function') {
+            swatch.style.background = origMat.color.getStyle();
+          }
+        }
+      }
       row.classList.toggle('selected', partState.selected === p.id || partState.isolated.has(p.id));
       row.classList.toggle('hidden', partState.hidden.has(p.id));
       const hideBtn = row.querySelector('[data-action="hide"]');
@@ -3612,8 +3723,10 @@ pmrem.dispose();
 
 // Materials
 const cadMat = new THREE.MeshStandardMaterial({ color: 0xc0c0c0, metalness: 0.45, roughness: 0.35 });
-const tintA = new THREE.MeshStandardMaterial({ color: 0x4caf50, metalness: 0.2, roughness: 0.5, transparent: true, opacity: 0.7, depthWrite: false });
-const tintB = new THREE.MeshStandardMaterial({ color: 0xe53935, metalness: 0.2, roughness: 0.5, transparent: true, opacity: 0.7, depthWrite: false });
+// Overlay tint materials match AgentCAD's colorblind-safe Okabe-Ito diff
+// palette (render.py / solid_compare.py): blue = Previous, orange = Current.
+const tintA = new THREE.MeshStandardMaterial({ color: 0x0072b2, metalness: 0.15, roughness: 0.55, transparent: true, opacity: 0.45, depthWrite: false });
+const tintB = new THREE.MeshStandardMaterial({ color: 0xe69f00, metalness: 0.15, roughness: 0.55, transparent: true, opacity: 0.75, depthWrite: false });
 
 function buildScene() {
   const s = new THREE.Scene();
@@ -3795,7 +3908,7 @@ function applyViewerConfig(config, { reset = false } = {}) {
   if (reset || config === null) {
     activeViewerConfig = null;
     const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
-    if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
+    if (defaultBtn && !isModeButtonDisabled(defaultBtn)) setMode(DEFAULT_MODE);
     resetBaselinePartState();
     applyPartState();
     setSectionState({ enabled: false }, { replace: true });
@@ -3815,14 +3928,14 @@ function applyViewerConfig(config, { reset = false } = {}) {
   // restore baseline mode/parts/handoff/panel defaults for omitted fields.
   if (config.mode) {
     const btn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === config.mode);
-    if (btn && !btn.disabled) {
+    if (btn && !isModeButtonDisabled(btn)) {
       setMode(config.mode);
     } else {
       warnings.push(`Mode '${config.mode}' is unavailable in this viewer`);
     }
   } else if (prevConfig && prevConfig.mode && !(config.panels && config.panels.spec_open === true)) {
     const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
-    if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
+    if (defaultBtn && !isModeButtonDisabled(defaultBtn)) setMode(DEFAULT_MODE);
   }
 
   resetBaselinePartState();
@@ -4212,11 +4325,16 @@ function setMode(mode) {
 }
 
 // ---- Interactive stencil-capped Section/Cutaway ----
+const SECTION_COPLANAR_EPS = 1e-3;
+const SECTION_CAP_LOCAL_NORMAL = new THREE.Vector3(0, 0, 1);
 const sectionCapMaterial = new THREE.MeshStandardMaterial({
   color: 0xd97706,
   metalness: 0.08,
   roughness: 0.65,
-  side: THREE.DoubleSide,
+  side: THREE.FrontSide,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -1,
   stencilWrite: true,
   stencilRef: 0,
   stencilFunc: THREE.NotEqualStencilFunc,
@@ -4312,6 +4430,10 @@ function sectionWorldPlaneForModel(model, axis, offsetMm, flip, targetPlane = ne
     model.updateWorldMatrix(true, false);
     worldPoint = model.localToWorld(localPt);
   }
+  // Nudge the clipping plane by 1 µm into the clipped half-space so planar
+  // CAD faces resting exactly on integer section coordinates (e.g. z = 0) do
+  // not straddle the clipping plane and z-fight with the stencil cap.
+  worldPoint = worldPoint.clone().addScaledVector(worldNormal, -SECTION_COPLANAR_EPS);
   targetPlane.setFromNormalAndCoplanarPoint(worldNormal, worldPoint);
   return { plane: targetPlane, worldPoint, worldNormal };
 }
@@ -4422,7 +4544,10 @@ function syncSectionToScenes() {
         if (sectionState.enabled) {
           entry.capMesh.scale.set(capSize, capSize, 1);
           entry.capMesh.position.copy(worldPoint);
-          entry.capMesh.lookAt(worldPoint.clone().add(worldNormal));
+          entry.capMesh.quaternion.setFromUnitVectors(
+            SECTION_CAP_LOCAL_NORMAL,
+            worldNormal.clone().negate(),
+          );
         }
       }
     } else {
@@ -4807,17 +4932,95 @@ def _open_browser(url):
     return webbrowser.open(url)
 
 
+def _match_parts_to_solids(shape, recorded_parts):
+    """Best-effort 1-to-1 match of recorded meta.json parts to STEP solids by bbox+volume.
+
+    Used only when a recorded version's named output.glb does not exist yet
+    (for example after `run --no-view`) so regenerated GLBs still carry stable
+    part node names and colors for Part controls. Returns None unless every part
+    matches a unique solid unambiguously.
+    """
+    if not recorded_parts:
+        return None
+    try:
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.BRepGProp import BRepGProp
+        from OCP.GProp import GProp_GProps
+        from OCP.TopAbs import TopAbs_SOLID
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopoDS import TopoDS
+    except Exception:
+        return None
+
+    solids = []
+    exp = TopExp_Explorer(shape, TopAbs_SOLID)
+    while exp.More():
+        solid = TopoDS.Solid_s(exp.Current())
+        box = Bnd_Box()
+        try:
+            BRepBndLib.AddOptimal_s(solid, box, True, False)
+        except Exception:
+            BRepBndLib.Add_s(solid, box)
+        if box.IsVoid():
+            return None
+        xmin, ymin, zmin, xmax, ymax, zmax = box.Get()
+        props = GProp_GProps()
+        BRepGProp.VolumeProperties_s(solid, props)
+        solids.append({
+            "shape": solid,
+            "bbox": (xmin, xmax, ymin, ymax, zmin, zmax),
+            "volume": float(props.Mass()),
+        })
+        exp.Next()
+
+    if len(solids) != len(recorded_parts):
+        return None
+
+    used = set()
+    matched = []
+    for part in recorded_parts:
+        metrics = part.get("metrics") or {}
+        bb = metrics.get("bounding_box") or {}
+        vol = metrics.get("volume")
+        if not all(k in bb and len(bb[k]) == 2 for k in ("x", "y", "z")) or vol is None:
+            return None
+        target_bb = (bb["x"][0], bb["x"][1], bb["y"][0], bb["y"][1], bb["z"][0], bb["z"][1])
+        candidates = []
+        for idx, item in enumerate(solids):
+            if idx in used:
+                continue
+            if (
+                all(abs(a - b) <= 0.05 for a, b in zip(item["bbox"], target_bb))
+                and abs(item["volume"] - float(vol)) <= max(0.5, abs(float(vol)) * 1e-3)
+            ):
+                candidates.append(idx)
+        if len(candidates) != 1:
+            return None
+        chosen = candidates[0]
+        used.add(chosen)
+        matched.append({
+            "id": part.get("id"),
+            "name": part.get("name"),
+            "color": part.get("color"),
+            "topo_shape": solids[chosen]["shape"],
+        })
+    return matched
+
+
 def _resolve_to_glb(file_str):
     """Resolve a file path to a GLB, auto-converting STEP if needed."""
-    glb_path, _shape, err = _resolve_to_glb_and_shape(file_str)
+    glb_path, _shape, err = _resolve_to_glb_and_shape(file_str, need_shape=False)
     return glb_path, err
 
 
-def _resolve_to_glb_and_shape(file_str):
+def _resolve_to_glb_and_shape(file_str, *, need_shape=True):
     """Resolve a file path to (glb_path, topods_shape_or_none, error).
 
-    TopoDS_Shape is returned for STEP/BREP inputs. GLB inputs get None for the
-    shape — callers that need a shape (e.g. for PNG rendering) handle that.
+    TopoDS_Shape is returned for STEP/BREP inputs when `need_shape=True` (or when
+    exporting a fresh GLB). Recorded project versions with an existing, up-to-date
+    named `output.glb` reuse that GLB directly so per-part node names and colors
+    for Part controls are never overwritten.
     """
     file_path = Path(file_str).resolve()
     if not file_path.exists():
@@ -4828,8 +5031,34 @@ def _resolve_to_glb_and_shape(file_str):
         return None, None, f"Unsupported format '{suffix}'. Use .glb, .step, or .brep"
 
     if suffix in (".step", ".stp", ".brep"):
+        from agentcad.canonical_viewer import resolve_recorded_version_assets
         from agentcad.export import export_glb
         from agentcad.step_io import load_cad_shape
+
+        recorded = None
+        try:
+            recorded = resolve_recorded_version_assets(get_project(), file_path)
+        except Exception:
+            recorded = None
+
+        is_recorded_output = bool(
+            recorded is not None
+            and file_path == (recorded["version_dir"] / "output.step").resolve()
+        )
+        recorded_glb = recorded.get("glb") if is_recorded_output else None
+        if (
+            recorded_glb is not None
+            and recorded_glb.is_file()
+            and recorded_glb.stat().st_size > 0
+            and recorded_glb.stat().st_mtime >= file_path.stat().st_mtime - 1e-3
+        ):
+            shape = None
+            if need_shape:
+                try:
+                    shape = load_cad_shape(file_path)
+                except ValueError as exc:
+                    return None, None, str(exc)
+            return recorded_glb, shape, None
 
         try:
             shape = load_cad_shape(file_path)
@@ -4841,7 +5070,12 @@ def _resolve_to_glb_and_shape(file_str):
         glb_path = derived_dir("view", file_path) / (file_path.stem + ".glb")
         if get_project().configured:
             glb_path = get_project().artifact_path(glb_path)
-        export_glb(shape, str(glb_path))
+        matched_parts = (
+            _match_parts_to_solids(shape, recorded.get("parts"))
+            if is_recorded_output and recorded and recorded.get("parts")
+            else None
+        )
+        export_glb(shape, str(glb_path), parts=matched_parts)
         return glb_path, shape, None
 
     return file_path, None, None
@@ -4910,7 +5144,10 @@ def _render_unified(
         {k: g[k] for k in ("id", "name", "color", "part_ids") if k in g}
         for g in (groups or [])
     ]
+    from agentcad.project_viewer_page import FAVICON_DATA_URI
+
     replacements = {
+        "__FAVICON_URL__": FAVICON_DATA_URI,
         "__MODEL_A_URL__": _embed_data_uri(glb_a),
         "__MODEL_B_URL__": _embed_data_uri(glb_b),
         "__LABEL_A__": label_a or (glb_a.name if glb_a else ""),
@@ -4988,6 +5225,7 @@ def _render_diff(
     parts=None,
     groups=None,
     previous_parts=None,
+    part_changes=None,
     viewer_context=None,
     viewer_config=None,
     label_a=None,
@@ -5000,20 +5238,32 @@ def _render_diff(
     mode = "spec" if review else ("overlay" if overlay else "side-by-side")
     name_a, name_b = _diff_name_parts(glb_a, glb_b)
     default_a, default_b = _diff_display_labels(glb_a, glb_b)
+    resolved_label_a = label_a or default_a
+    resolved_label_b = label_b or default_b
+    if (
+        part_changes is None
+        and previous_parts is not None
+        and parts is not None
+        and (previous_parts or parts)
+    ):
+        from agentcad.commands.run import _part_change_summary
+
+        part_changes = _part_change_summary(previous_parts, parts, resolved_label_a)
     target_dir = out_dir if out_dir is not None else glb_a.parent
     html_path = target_dir / f"diff_{name_a}_{name_b}.html"
     _render_unified(
         html_path,
         glb_a=glb_a,
         glb_b=glb_b,
-        label_a=label_a or default_a,
-        label_b=label_b or default_b,
+        label_a=resolved_label_a,
+        label_b=resolved_label_b,
         default_mode=mode,
         diff_side_png=diff_side_png,
         diff_overlay_png=diff_overlay_png,
         diff_volume_png=diff_volume_png,
         parts=parts,
         parts_model="b",
+        part_changes=part_changes,
         groups=groups,
         review=review,
         viewer_context=viewer_context,
@@ -5405,7 +5655,7 @@ def view(
         if overlay:
             _error("--overlay requires two files")
         validate_project_for_view()
-        glb_a, shape_a, err = _resolve_to_glb_and_shape(file)
+        glb_a, _shape_a, err = _resolve_to_glb_and_shape(file, need_shape=False)
         if err:
             _error(err)
         layout, auto_initialized = ensure_project_for_view()

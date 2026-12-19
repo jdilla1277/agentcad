@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from agentcad import __version__
 from agentcad import project_viewer as live
-from agentcad.project_viewer_page import PAGE
+from agentcad.project_viewer_page import FAVICON_SVG, PAGE
 from agentcad.versioning import atomic_write_json
 from agentcad import reviews
 from agentcad.project import ProjectError
@@ -84,6 +84,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return
         path = urlsplit(self.path).path
+        if path in ("/favicon.svg", "/favicon.ico"):
+            self.reply(200, FAVICON_SVG.encode("utf-8"), "image/svg+xml")
+            return
         if path == "/health":
             if self.admin():
                 from agentcad.commands.feedback import _resolve_feedback_url
