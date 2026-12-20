@@ -1,0 +1,12 @@
+{
+  "require_closed": true,
+  "expected_components": 1,
+  "expected_dimensions": [64, 24, 6],
+  "dimension_tolerance": 0.05,
+  "expected_genus": 2,
+  "expected_holes": [
+    {"center": [-20, 0], "diameter": 5, "tolerance": 0.05},
+    {"center": [20, 0], "diameter": 5, "tolerance": 0.05}
+  ],
+  "expected_hole_spacing": {"distance": 40, "tolerance": 0.05}
+}

@@ -148,6 +148,13 @@ def test_docs_recipes_section_indexes_the_pcb_enclosure(runner, isolated_dir):
     assert "recipes/pcb_enclosure/" in rollup["content"]
 
 
+def test_docs_recipes_indexes_the_locating_plate(runner):
+    data = json.loads(runner.invoke(cli, ["docs", "recipes"]).stdout)
+    assert "recipes/locating_plate/" in data["content"]
+    assert "--label plate --render iso --export stl" in data["content"]
+    assert "pitch tolerance" in data["content"]
+
+
 def test_docs_commands_section(runner):
     result = runner.invoke(cli, ["docs", "commands"])
     assert result.exit_code == 0

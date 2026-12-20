@@ -6,6 +6,7 @@ and change the dimensions and geometry to suit your design.
 
 | Recipe | What it builds | Runtime |
 | --- | --- | --- |
+| [Locating plate](locating_plate/) | A keyed plate with two bores, checked in STEP and optionally in the exported STL | build123d |
 | [PCB enclosure](pcb_enclosure/) | A tray and screw-on lid with board supports, connector openings, and windows | build123d |
 
 Recipes are source examples in this repository. Install agentcad separately,
