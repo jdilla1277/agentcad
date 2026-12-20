@@ -2,6 +2,8 @@
 import json
 import os
 import shlex
+import shutil
+import time
 
 import pytest
 
@@ -102,11 +104,16 @@ def test_live_loop_twenty_builds_failure_import_and_restart(engine, runner, isol
             # Actual rendered geometry, not only a ready flag.
             assert frame.locator("#canvas").evaluate("c => c.width > 0 && c.height > 0")
 
-            # Service disconnect leaves the current frame usable and reconnects.
+            # Service disconnect degrades cleanly to Offline · Static view with
+            # an offline-safe snapshot link, then reconnects automatically.
             live.stop_service()
-            page.wait_for_function("document.querySelector('#status').textContent.includes('Disconnected')")
+            page.wait_for_function("document.querySelector('#status').textContent.includes('Offline · Static view')")
+            assert page.locator("#status").get_attribute("data-connection-state") == "offline"
+            assert page.locator("#snapshot").inner_text() == "Save snapshot (.html)"
+            assert (page.locator("#snapshot").get_attribute("href") or "").startswith("blob:")
             live.ensure_service()
-            page.wait_for_function("!document.querySelector('#status').textContent.includes('Disconnected')")
+            page.wait_for_function("document.querySelector('#status').dataset.connectionState === 'live'")
+            assert page.locator("#snapshot").inner_text() == "Version snapshot ↗"
             assert page.url == url
             assert live.open_project(isolated_dir, lambda _: pytest.fail('duplicate after restart'))["reused"]
 
@@ -130,3 +137,111 @@ def test_live_loop_twenty_builds_failure_import_and_restart(engine, runner, isol
             assert not errors, errors
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.timeout(180)
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_live_viewer_offline_grace_archived_stop_and_offline_snapshot(engine, runner, isolated_dir, monkeypatch):
+    if os.environ.get("AGENTCAD_BROWSER_SMOKE") != "1":
+        pytest.skip("set AGENTCAD_BROWSER_SMOKE=1")
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    monkeypatch.setattr("webbrowser.open", lambda _url: True)
+    project_dir = isolated_dir / "proj"
+    project_dir.mkdir()
+    monkeypatch.chdir(project_dir)
+
+    assert runner.invoke(cli, ["init", "--name", "offline-resilience", "--no-agent-setup"]).exit_code == 0
+    script = project_dir / "part.py"
+    script.write_text(SCRIPT)
+    first = runner.invoke(cli, ["run", str(script), "--label", "v1-check", "--no-preview", "--no-diff", "--no-daemon"])
+    assert first.exit_code == 0, first.output
+    url = json.loads(first.stdout)["project_viewer"]["url"]
+
+    errors = []
+    try:
+        with sync_playwright() as playwright:
+            browser = getattr(playwright, engine).launch(headless=True)
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                page.goto(url)
+                page.wait_for_function(
+                    "() => document.querySelector('#status').textContent.includes('Showing v1 ·')",
+                    timeout=45000,
+                )
+                # Wait until the offline snapshot Blob has been cached while online.
+                page.wait_for_timeout(400)
+
+                # 1. Two transient /state failures must stay silently in 'live' (grace period).
+                transient_remaining = {"count": 2}
+                observed_states = []
+
+                def intercept_transient(route):
+                    if transient_remaining["count"] > 0:
+                        transient_remaining["count"] -= 1
+                        route.abort("failed")
+                    else:
+                        route.continue_()
+
+                page.route("**/state?*", intercept_transient)
+                deadline = time.monotonic() + 10
+                while transient_remaining["count"] > 0 and time.monotonic() < deadline:
+                    observed_states.append(page.locator("#status").get_attribute("data-connection-state"))
+                    page.wait_for_timeout(150)
+                page.wait_for_timeout(1200)
+                observed_states.append(page.locator("#status").get_attribute("data-connection-state"))
+                page.unroute("**/state?*", intercept_transient)
+                assert all(s == "live" for s in observed_states), observed_states
+
+                # 2. Stopping the service transitions calmly to Offline · Static view with
+                #    a working in-memory Blob snapshot download, then reconnects cleanly.
+                live.stop_service()
+                page.wait_for_function(
+                    "() => document.querySelector('#status').dataset.connectionState === 'offline'",
+                    timeout=15000,
+                )
+                assert "Offline · Static view" in page.locator("#status").inner_text()
+                assert not page.locator("#status").evaluate("el => el.classList.contains('warning')")
+                assert page.locator("#snapshot").inner_text() == "Save snapshot (.html)"
+                blob_href = page.locator("#snapshot").get_attribute("href") or ""
+                assert blob_href.startswith("blob:")
+                assert page.locator("#snapshot").get_attribute("download") == "agentcad-v1-check.html"
+                blob_html = page.evaluate("async url => await (await fetch(url)).text()", blob_href)
+                assert "<!DOCTYPE html>" in blob_html and "agentcadViewer" in blob_html
+
+                live.ensure_service()
+                page.wait_for_function(
+                    "() => document.querySelector('#status').dataset.connectionState === 'live'",
+                    timeout=20000,
+                )
+                assert page.locator("#snapshot").inner_text() == "Version snapshot ↗"
+
+                # 3. Deleting the project directory (403 Project path changed) transitions to
+                #    Archived · Static view, keeps Save snapshot (.html) working, and stops polling.
+                shutil.rmtree(project_dir)
+                page.wait_for_function(
+                    "() => document.querySelector('#status').dataset.connectionState === 'archived'",
+                    timeout=15000,
+                )
+                assert "Archived · Static view" in page.locator("#status").inner_text()
+                assert "reconnecting" not in page.locator("#status").inner_text().lower()
+                assert not page.locator("#status").evaluate("el => el.classList.contains('warning')")
+                assert page.locator("#snapshot").inner_text() == "Save snapshot (.html)"
+                archived_blob = page.locator("#snapshot").get_attribute("href") or ""
+                assert archived_blob.startswith("blob:")
+
+                state_requests_after_archive = []
+                page.on(
+                    "request",
+                    lambda req: state_requests_after_archive.append(req.url) if "/state?" in req.url else None,
+                )
+                page.wait_for_timeout(2500)
+                assert state_requests_after_archive == []
+                assert not errors, errors
+            finally:
+                browser.close()
+    finally:
+        live.stop_service()
