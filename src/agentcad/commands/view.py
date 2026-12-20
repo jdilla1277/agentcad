@@ -843,8 +843,9 @@ const hasAgentImgs = PREVIEW_PNG_URL.length > 0 || DIFF_SIDE_PNG_URL.length > 0 
 const hasAgentState = Boolean(PART_REVIEW);
 const hasAgentView = hasAgentImgs || hasAgentState;
 const hasParts = Array.isArray(PARTS) && PARTS.length > 0;
+const hasPreviousPartsList = Boolean(hasB && Array.isArray(PREVIOUS_PARTS) && PREVIOUS_PARTS.length > 0);
 const hasPartChanges = Boolean(PART_CHANGES);
-const hasPartsView = hasParts || hasPartChanges;
+const hasPartsView = hasParts || hasPartChanges || hasPreviousPartsList;
 const hasGroups = Array.isArray(GROUPS) && GROUPS.length > 0;
 const hasReview = REVIEW && (REVIEW.measure || REVIEW.check_spec || REVIEW.change_receipt);
 const singleModelRole = REVIEW && REVIEW.change_receipt ? 'Retained' : 'Current';
@@ -1024,6 +1025,7 @@ function setupModeTooltips() {
   if (!tip) return;
   let activeBtn = null;
   const hide = () => {
+    if (activeBtn) activeBtn.removeAttribute('aria-describedby');
     activeBtn = null;
     tip.style.display = 'none';
   };
@@ -1033,7 +1035,9 @@ function setupModeTooltips() {
       hide();
       return;
     }
+    if (activeBtn && activeBtn !== btn) activeBtn.removeAttribute('aria-describedby');
     activeBtn = btn;
+    btn.setAttribute('aria-describedby', 'mode-tooltip');
     tip.textContent = reason;
     tip.style.display = 'block';
     const rect = btn.getBoundingClientRect();
@@ -1060,7 +1064,7 @@ function setupModeButtons() {
     b.classList.add('disabled');
     b.setAttribute('aria-disabled', 'true');
     b.dataset.disabledReason = reason;
-    b.title = reason;
+    b.removeAttribute('title');
   };
   if (!hasB) {
     disable('btn-single-b', 'Open a second model to compare Previous and Current.');
@@ -2526,7 +2530,7 @@ function restoreCommentView(comment) {
         checkbox.dispatchEvent(new Event('change'));
       }
       if (slider && Number(slider.value) <= 0) {
-        slider.value = '70';
+        slider.value = role === 'b' ? '75' : '45';
         slider.dispatchEvent(new Event('input'));
       }
     }
@@ -4034,7 +4038,7 @@ function applyViewerConfig(config, { reset = false } = {}) {
     }
   } else if (prevPanels.spec_open === true && !config.mode && currentMode === 'spec' && DEFAULT_MODE !== 'spec') {
     const defaultBtn = [...document.querySelectorAll('#modes button')].find(b => b.dataset.mode === DEFAULT_MODE);
-    if (defaultBtn && !defaultBtn.disabled) setMode(DEFAULT_MODE);
+    if (defaultBtn && !isModeButtonDisabled(defaultBtn)) setMode(DEFAULT_MODE);
   }
   if (typeof nextPanels.comments_open === 'boolean') {
     if (!nextPanels.comments_open) {
@@ -4932,82 +4936,6 @@ def _open_browser(url):
     return webbrowser.open(url)
 
 
-def _match_parts_to_solids(shape, recorded_parts):
-    """Best-effort 1-to-1 match of recorded meta.json parts to STEP solids by bbox+volume.
-
-    Used only when a recorded version's named output.glb does not exist yet
-    (for example after `run --no-view`) so regenerated GLBs still carry stable
-    part node names and colors for Part controls. Returns None unless every part
-    matches a unique solid unambiguously.
-    """
-    if not recorded_parts:
-        return None
-    try:
-        from OCP.Bnd import Bnd_Box
-        from OCP.BRepBndLib import BRepBndLib
-        from OCP.BRepGProp import BRepGProp
-        from OCP.GProp import GProp_GProps
-        from OCP.TopAbs import TopAbs_SOLID
-        from OCP.TopExp import TopExp_Explorer
-        from OCP.TopoDS import TopoDS
-    except Exception:
-        return None
-
-    solids = []
-    exp = TopExp_Explorer(shape, TopAbs_SOLID)
-    while exp.More():
-        solid = TopoDS.Solid_s(exp.Current())
-        box = Bnd_Box()
-        try:
-            BRepBndLib.AddOptimal_s(solid, box, True, False)
-        except Exception:
-            BRepBndLib.Add_s(solid, box)
-        if box.IsVoid():
-            return None
-        xmin, ymin, zmin, xmax, ymax, zmax = box.Get()
-        props = GProp_GProps()
-        BRepGProp.VolumeProperties_s(solid, props)
-        solids.append({
-            "shape": solid,
-            "bbox": (xmin, xmax, ymin, ymax, zmin, zmax),
-            "volume": float(props.Mass()),
-        })
-        exp.Next()
-
-    if len(solids) != len(recorded_parts):
-        return None
-
-    used = set()
-    matched = []
-    for part in recorded_parts:
-        metrics = part.get("metrics") or {}
-        bb = metrics.get("bounding_box") or {}
-        vol = metrics.get("volume")
-        if not all(k in bb and len(bb[k]) == 2 for k in ("x", "y", "z")) or vol is None:
-            return None
-        target_bb = (bb["x"][0], bb["x"][1], bb["y"][0], bb["y"][1], bb["z"][0], bb["z"][1])
-        candidates = []
-        for idx, item in enumerate(solids):
-            if idx in used:
-                continue
-            if (
-                all(abs(a - b) <= 0.05 for a, b in zip(item["bbox"], target_bb))
-                and abs(item["volume"] - float(vol)) <= max(0.5, abs(float(vol)) * 1e-3)
-            ):
-                candidates.append(idx)
-        if len(candidates) != 1:
-            return None
-        chosen = candidates[0]
-        used.add(chosen)
-        matched.append({
-            "id": part.get("id"),
-            "name": part.get("name"),
-            "color": part.get("color"),
-            "topo_shape": solids[chosen]["shape"],
-        })
-    return matched
-
-
 def _resolve_to_glb(file_str):
     """Resolve a file path to a GLB, auto-converting STEP if needed."""
     glb_path, _shape, err = _resolve_to_glb_and_shape(file_str, need_shape=False)
@@ -5033,6 +4961,7 @@ def _resolve_to_glb_and_shape(file_str, *, need_shape=True):
     if suffix in (".step", ".stp", ".brep"):
         from agentcad.canonical_viewer import resolve_recorded_version_assets
         from agentcad.export import export_glb
+        from agentcad.part_rendering import saved_render_parts
         from agentcad.step_io import load_cad_shape
 
         recorded = None
@@ -5071,7 +5000,7 @@ def _resolve_to_glb_and_shape(file_str, *, need_shape=True):
         if get_project().configured:
             glb_path = get_project().artifact_path(glb_path)
         matched_parts = (
-            _match_parts_to_solids(shape, recorded.get("parts"))
+            saved_render_parts(shape, recorded.get("parts"))
             if is_recorded_output and recorded and recorded.get("parts")
             else None
         )
@@ -5136,9 +5065,14 @@ def _render_unified(
     Any optional arg left None is simply absent in the output; the viewer's
     mode toggle will grey out the buttons that depend on missing data.
     """
+    part_fields = ("id", "id_source", "name", "color", "part_of", "connection")
     parts_payload = [
-        {k: p[k] for k in ("id", "id_source", "name", "color", "part_of", "connection") if k in p}
+        {k: p[k] for k in part_fields if k in p}
         for p in (parts or [])
+    ]
+    previous_parts_payload = [
+        {k: p[k] for k in part_fields if k in p}
+        for p in (previous_parts or [])
     ]
     groups_payload = [
         {k: g[k] for k in ("id", "name", "color", "part_ids") if k in g}
@@ -5165,9 +5099,7 @@ def _render_unified(
         "__PART_REVIEW_JSON__": json.dumps(part_review) if part_review else "null",
         "__VIEWER_CONTEXT_JSON__": json.dumps(viewer_context or {}),
         "__VIEWER_CONFIG_JSON__": json.dumps(viewer_config).replace("</", "<\\/") if viewer_config else "null",
-        "__COMMENT_PARTS_JSON__": json.dumps([
-            {k: p[k] for k in ("id", "name") if k in p} for p in (previous_parts or [])
-        ]),
+        "__COMMENT_PARTS_JSON__": json.dumps(previous_parts_payload),
     }
     html = _HTML_UNIFIED
     for k, v in replacements.items():
@@ -5240,15 +5172,12 @@ def _render_diff(
     default_a, default_b = _diff_display_labels(glb_a, glb_b)
     resolved_label_a = label_a or default_a
     resolved_label_b = label_b or default_b
-    if (
-        part_changes is None
-        and previous_parts is not None
-        and parts is not None
-        and (previous_parts or parts)
-    ):
+    if part_changes is None and (previous_parts or parts):
         from agentcad.commands.run import _part_change_summary
 
-        part_changes = _part_change_summary(previous_parts, parts, resolved_label_a)
+        part_changes = _part_change_summary(
+            previous_parts or [], parts or [], resolved_label_a
+        )
     target_dir = out_dir if out_dir is not None else glb_a.parent
     html_path = target_dir / f"diff_{name_a}_{name_b}.html"
     _render_unified(
@@ -5447,7 +5376,7 @@ def _build_review_payload(file_str, *, include_measure=False, spec_file=None, in
 @click.command()
 @click.argument("file")
 @click.argument("file_b", required=False)
-@click.option("--overlay", is_flag=True, default=False, help="Tinted overlay mode (single viewport, red/green).")
+@click.option("--overlay", is_flag=True, default=False, help="Tinted overlay mode (single viewport, blue/orange).")
 @click.option("--validation", "with_validation", is_flag=True,
               help="Show validation failures in red with repair guidance (one STEP/BREP file).")
 @click.option(
@@ -5910,7 +5839,10 @@ def view(
         "viewer_capabilities": viewer_capabilities(
             project_viewer,
             has_b=True,
-            has_parts=bool(recorded_b and recorded_b.get("parts")),
+            has_parts=bool(
+                (recorded_b and recorded_b.get("parts"))
+                or (recorded_a and recorded_a.get("parts"))
+            ),
             has_agent_view=bool(png_path or overlay_png_path or volume_png_path),
             has_review=bool(review),
         ),

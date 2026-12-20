@@ -355,10 +355,15 @@ def test_reused_live_tab_preserves_handoff_mode_and_camera_but_keeps_incremental
             assert frame.locator("#canvas").is_visible()
             # Single-model view must hide #btn-single-b (no duplicate Current | Current tabs).
             assert not frame.locator("#btn-single-b").is_visible()
-            # Disabled Spec check button exposes an instant hover tooltip explaining what it is.
+            # Disabled Spec check button exposes an instant hover tooltip without a duplicate native title.
+            assert frame.locator("#btn-spec").get_attribute("title") is None
             frame.locator("#btn-spec").hover()
             assert frame.locator("#mode-tooltip").is_visible()
+            assert frame.locator("#btn-spec").get_attribute("aria-describedby") == "mode-tooltip"
             assert "--measure" in frame.locator("#mode-tooltip").text_content()
+            frame.locator("#btn-single-a").hover()
+            assert not frame.locator("#mode-tooltip").is_visible()
+            assert frame.locator("#btn-spec").get_attribute("aria-describedby") is None
             # Unset part swatches sync to the 3D mesh palette rather than default gray.
             lid_swatch_bg = frame.locator('#part-control-rows [data-part-id="lid"] .swatch').evaluate(
                 "el => getComputedStyle(el).backgroundColor"
