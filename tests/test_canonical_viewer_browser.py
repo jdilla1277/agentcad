@@ -314,6 +314,14 @@ def test_reused_live_tab_preserves_handoff_mode_and_camera_but_keeps_incremental
             frame = _wait_for_active_frame(page)
             assert frame.evaluate("window.agentcadViewer.debugState().mode") == "overlay"
             assert frame.locator("#overlay-controls").is_visible()
+            # Two-model diff Parts tab shows What changed + Current vs. Previous lists.
+            frame.click("#btn-parts")
+            assert frame.locator("#parts-changes").is_visible()
+            assert "What changed" in frame.locator("#parts-changes-heading").text_content()
+            assert frame.locator("#parts-previous-col").is_visible()
+            assert frame.locator("#parts-previous-list li").count() == 2
+            frame.click("#btn-overlay")
+            assert frame.evaluate("window.agentcadViewer.debugState().mode") == "overlay"
 
             # 2. `view <step> --measure` on the open overlay tab must open in spec mode
             #    with #spec-panel visible and NO fallback warning.
@@ -345,8 +353,36 @@ def test_reused_live_tab_preserves_handoff_mode_and_camera_but_keeps_incremental
             parts_state = frame.evaluate("window.agentcadViewer.debugState()")
             assert parts_state["mode"] == "single-a"
             assert frame.locator("#canvas").is_visible()
-            assert {p["id"]: p for p in parts_state["parts"]}["lid"]["isolated"] is True
+            # Single-model view must hide #btn-single-b (no duplicate Current | Current tabs).
+            assert not frame.locator("#btn-single-b").is_visible()
+            # Disabled Spec check button exposes an instant hover tooltip without a duplicate native title.
+            assert frame.locator("#btn-spec").get_attribute("title") is None
+            frame.locator("#btn-spec").hover()
+            assert frame.locator("#mode-tooltip").is_visible()
+            assert frame.locator("#btn-spec").get_attribute("aria-describedby") == "mode-tooltip"
+            assert "--measure" in frame.locator("#mode-tooltip").text_content()
+            frame.locator("#btn-single-a").hover()
+            assert not frame.locator("#mode-tooltip").is_visible()
+            assert frame.locator("#btn-spec").get_attribute("aria-describedby") is None
+            # Unset part swatches sync to the 3D mesh palette rather than default gray.
+            lid_swatch_bg = frame.locator('#part-control-rows [data-part-id="lid"] .swatch').evaluate(
+                "el => getComputedStyle(el).backgroundColor"
+            )
+            assert lid_swatch_bg != "rgb(192, 192, 192)"
+            parts_by_id = {p["id"]: p for p in parts_state["parts"]}
+            assert parts_by_id["lid"]["mesh_count"] > 0
+            assert parts_by_id["lid"]["isolated"] is True
+            assert parts_by_id["lid"]["visible"] is True
+            assert parts_by_id["base"]["mesh_count"] > 0
+            assert parts_by_id["base"]["ghosted"] is True
             assert parts_state["ghost_rest"] is True
+
+            # Clicking Hide in #part-controls must actually hide lid's 3D meshes even after
+            # `view v2/output.step` ran earlier (regression: view must not clobber named output.glb).
+            frame.locator('#part-control-rows [data-part-id="lid"] [data-action="hide"]').click()
+            after_hide = {p["id"]: p for p in frame.evaluate("window.agentcadViewer.debugState().parts")}
+            assert after_hide["lid"]["hidden"] is True
+            assert after_hide["lid"]["visible"] is False
 
             # 4. Viewing a much larger loose STEP file must auto-fit the camera instead of
             #    inheriting the tight camera from the 14mm lid focus.

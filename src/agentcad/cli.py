@@ -207,7 +207,7 @@ COMMAND REFERENCE: RENDER, EXPORT, AND REVIEW
 
   agentcad view FILE [FILE_B] [--overlay] [--measure] [--spec spec.json]
     Open an explicit browser review for STEP/STP or GLB; STEP auto-converts.
-    A second file opens synchronized A/B comparison, or a red/green overlay
+    A second file opens synchronized A/B comparison, or a blue/orange overlay
     with --overlay. Two STEP files also produce centered 2D projection and
     source-frame 3D volume artifacts. --measure embeds geometry measurements;
     --spec runs the checklist and opens Spec check mode. Measurement and spec

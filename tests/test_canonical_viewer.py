@@ -355,3 +355,92 @@ def test_diff_visual_loose_steps_auto_initializes_and_respects_build_dir_recover
         assert not mistaken.exists()
     finally:
         live.stop_service()
+
+
+def test_view_recorded_version_step_preserves_named_part_glb(runner, isolated_dir, monkeypatch):
+    """`agentcad view vN/output.step` must reuse the recorded version's named output.glb
+    (preserving Part control node names) rather than overwriting it with unnamed SOLID meshes,
+    and also recover named part nodes when run used --no-view."""
+    import struct
+
+    def _glb_node_names(glb_path: Path) -> list[str]:
+        raw = glb_path.read_bytes()
+        length = struct.unpack_from("<I", raw, 12)[0]
+        gltf = json.loads(raw[20 : 20 + length])
+        return [n.get("name") for n in gltf.get("nodes", []) if n.get("name")]
+
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    monkeypatch.setattr("webbrowser.open", lambda _url: True)
+    try:
+        assert runner.invoke(cli, ["init", "--name", "glb-preserve", "--no-agent-setup"]).exit_code == 0
+        (isolated_dir / "lid.py").write_text(
+            'show_object(Box(30, 20, 6), id="base", name="Base", part_of="body", options={"color": "#336699"})\n'
+            'show_object(Pos(0, 0, 10) * Box(12, 12, 8), id="lid", name="Lid", options={"color": "#cc5544"})\n'
+        )
+        # 1. Normal run creates named output.glb; viewing output.step must preserve it untouched.
+        v1 = runner.invoke(cli, ["run", "lid.py", "--label", "with-glb", "--no-preview", "--no-diff", "--no-daemon"])
+        assert v1.exit_code == 0, v1.output
+        v1_data = json.loads(v1.stdout)
+        v1_glb = isolated_dir / v1_data["viewer_glb"]
+        v1_step = isolated_dir / v1_data["outputs"]["step"]
+        bytes_before = v1_glb.read_bytes()
+        assert {"base", "lid"}.issubset(set(_glb_node_names(v1_glb)))
+
+        viewed = runner.invoke(cli, ["view", str(v1_step), "--no-open"])
+        assert viewed.exit_code == 0, viewed.output
+        assert v1_glb.read_bytes() == bytes_before
+        assert {"base", "lid"}.issubset(set(_glb_node_names(v1_glb)))
+
+        # 2. run --no-view skips output.glb; subsequent view output.step recovers named part nodes
+        #    including multi-solid Compound parts via saved_render_parts().
+        (isolated_dir / "lid.py").write_text(
+            'from build123d import Compound\n'
+            'show_object(Box(34, 20, 6), id="base", name="Base", part_of="body", options={"color": "#336699"})\n'
+            'show_object(Pos(0, 0, 10) * Box(12, 12, 8), id="lid", name="Lid", options={"color": "#cc5544"})\n'
+            'rails = Compound([Pos(-10, 0, 18) * Box(3, 12, 4), Pos(10, 0, 18) * Box(3, 12, 4)])\n'
+            'show_object(rails, id="rails", name="Rails")\n'
+        )
+        v2 = runner.invoke(
+            cli, ["run", "lid.py", "--label", "no-glb", "--no-preview", "--no-diff", "--no-view", "--no-daemon"]
+        )
+        assert v2.exit_code == 0, v2.output
+        v2_data = json.loads(v2.stdout)
+        v2_step = isolated_dir / v2_data["outputs"]["step"]
+        v2_glb = v2_step.with_suffix(".glb")
+        assert not v2_glb.exists()
+
+        viewed2 = runner.invoke(cli, ["view", str(v2_step), "--no-open"])
+        assert viewed2.exit_code == 0, viewed2.output
+        assert v2_glb.is_file()
+        assert {"base", "lid", "rails"}.issubset(set(_glb_node_names(v2_glb)))
+
+        # 3. Two-model diff view embeds part_changes (Current vs. Previous), full Previous part
+        #    metadata (color/part_of/connection), favicon, and Okabe-Ito Blue/Orange overlay tint.
+        diff_view = runner.invoke(cli, ["view", str(v1_step), str(v2_step), "--overlay", "--no-open"])
+        assert diff_view.exit_code == 0, diff_view.output
+        diff_payload = json.loads(diff_view.stdout)
+        assert "parts" in diff_payload["viewer_capabilities"]["available_modes"]
+        diff_html = Path(diff_payload["snapshot"]).read_text(encoding="utf-8")
+        assert '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,' in diff_html
+        assert "#0072b2" in diff_html and "#e69f00" in diff_html
+        assert '"summary": "1 added \\u00b7 1 changed"' in diff_html or '"1 added' in diff_html
+        assert '"rails"' in diff_html
+        prev_marker = "const PREVIOUS_PARTS = "
+        prev_line = diff_html.split(prev_marker, 1)[1].split(";\n", 1)[0]
+        prev_parts = json.loads(prev_line)
+        prev_by_id = {p["id"]: p for p in prev_parts}
+        assert prev_by_id["base"]["color"] == "#336699"
+        assert prev_by_id["base"]["part_of"] == "body"
+
+        # 4. One-sided diff (recorded named-part version vs loose STEP) still exposes Parts mode
+        #    in both viewer_capabilities and embedded part_changes.
+        loose_step = isolated_dir / "loose_candidate.step"
+        loose_step.write_bytes(v1_step.read_bytes())
+        one_sided = runner.invoke(cli, ["view", str(v1_step), str(loose_step), "--no-open"])
+        assert one_sided.exit_code == 0, one_sided.output
+        one_sided_payload = json.loads(one_sided.stdout)
+        assert "parts" in one_sided_payload["viewer_capabilities"]["available_modes"]
+        one_sided_html = Path(one_sided_payload["snapshot"]).read_text(encoding="utf-8")
+        assert '"summary": "2 removed"' in one_sided_html
+    finally:
+        live.stop_service()

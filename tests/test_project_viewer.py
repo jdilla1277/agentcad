@@ -296,7 +296,7 @@ def test_new_cli_stops_running_protocol_three_viewer_and_reopens(service, tmp_pa
         state = live.service_status(require_protocol=False)
         assert state["running"] and state["protocol"] == 3
         with pytest.raises(live.ViewerUnavailable, match="agentcad viewer stop"):
-            live.ensure_service()
+            live.service_status()
 
         # A stale/wrong secret does not authorize stopping the listener.
         wrong_config = {**config, "secret": "wrong-secret"}
@@ -307,16 +307,24 @@ def test_new_cli_stops_running_protocol_three_viewer_and_reopens(service, tmp_pa
         finally:
             live.atomic_write_json(live.runtime_dir() / "config.json", config)
 
-        stopped = runner.invoke(cli, ["viewer", "stop"])
-        assert stopped.exit_code == 0, stopped.output
-        assert json.loads(stopped.stdout)["running"] is False
-        child.wait(timeout=5)
+        # #339: Opening with a newer CLI auto-upgrades the older managed viewer
+        # via its authenticated /stop endpoint and preserves the saved port/URL.
         reopened = runner.invoke(cli, ["viewer", "open"])
         assert reopened.exit_code == 0, reopened.output
-        assert json.loads(reopened.stdout)["url"] == (
-            f"http://127.0.0.1:{config['port']}/projects/{live.project_token(root)}/"
-        )
+        live_url = f"http://127.0.0.1:{config['port']}/projects/{live.project_token(root)}/"
+        assert json.loads(reopened.stdout)["url"] == live_url
+        child.wait(timeout=5)
         assert live.service_status()["protocol"] == live.PROTOCOL
+
+        # Live shell and favicon endpoints expose the inline AgentCAD AC SVG favicon.
+        with urlopen(live_url, timeout=5) as resp:
+            shell_html = resp.read().decode("utf-8")
+        assert '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,' in shell_html
+        for icon_path in ("/favicon.svg", "/favicon.ico"):
+            with urlopen(f"http://127.0.0.1:{config['port']}{icon_path}", timeout=5) as resp:
+                assert resp.status == 200
+                assert resp.headers.get_content_type() == "image/svg+xml"
+                assert b"AgentCAD AC logo" in resp.read()
     finally:
         if child.poll() is None:
             child.kill()

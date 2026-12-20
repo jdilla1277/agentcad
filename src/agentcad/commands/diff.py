@@ -598,7 +598,10 @@ def _add_visual_response(
         "viewer_capabilities": viewer_capabilities(
             project_viewer,
             has_b=True,
-            has_parts=bool(recorded_b and recorded_b.get("parts")),
+            has_parts=bool(
+                (recorded_b and recorded_b.get("parts"))
+                or (recorded_a and recorded_a.get("parts"))
+            ),
             has_agent_view=bool(png_path or overlay_png_path or volume_png_path),
         ),
         "context": viewer_handoff_context(

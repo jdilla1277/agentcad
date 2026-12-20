@@ -184,18 +184,58 @@ def service_status(*, require_protocol=True):
 
 def ensure_service():
     with locked("startup"):
-        state = service_status()
+        state = service_status(require_protocol=False)
         if state["running"]:
             from agentcad.commands.feedback import _resolve_feedback_url
 
-            if state.get("feedback_recipient") != _resolve_feedback_url():
+            running_proto = state.get("protocol")
+            expected_recipient = _resolve_feedback_url()
+            if running_proto == PROTOCOL:
+                if state.get("feedback_recipient") != expected_recipient:
+                    raise ViewerUnavailable(
+                        "Viewer feedback recipient differs from this invocation. "
+                        "Run 'agentcad viewer stop', then 'agentcad viewer open' "
+                        "with the intended AGENTCAD_FEEDBACK_URL (and the same --build-dir, if set). "
+                        "Review the destination and sharing choice in the reopened viewer."
+                    )
+                return configuration()
+            # Auto-upgrade an older managed viewer service via its authenticated /stop
+            # control endpoint so upgrades don't fail silently. Never downgrade a newer
+            # protocol listener, silently swap feedback recipients, or signal a PID from disk.
+            if (
+                "feedback_recipient" in state
+                and state.get("feedback_recipient") != expected_recipient
+            ):
                 raise ViewerUnavailable(
                     "Viewer feedback recipient differs from this invocation. "
                     "Run 'agentcad viewer stop', then 'agentcad viewer open' "
                     "with the intended AGENTCAD_FEEDBACK_URL (and the same --build-dir, if set). "
                     "Review the destination and sharing choice in the reopened viewer."
                 )
-            return configuration()
+            if type(running_proto) is int and 0 < running_proto < PROTOCOL:
+                config = configuration()
+                try:
+                    request(config, "stop", {})
+                except (OSError, ValueError, HTTPException) as exc:
+                    raise ViewerUnavailable(
+                        "Viewer protocol mismatch. Run 'agentcad viewer stop', "
+                        "then reopen the viewer with this installation."
+                    ) from exc
+                stop_deadline = time.monotonic() + 4
+                while time.monotonic() < stop_deadline:
+                    if not service_status(require_protocol=False)["running"]:
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise ViewerUnavailable(
+                        "Viewer protocol mismatch and the previous viewer did not stop in time. "
+                        "Run 'agentcad viewer stop', then reopen the viewer with this installation."
+                    )
+            else:
+                raise ViewerUnavailable(
+                    "Viewer protocol mismatch. Run 'agentcad viewer stop', "
+                    "then reopen the viewer with this installation."
+                )
         configuration()
         env = os.environ.copy()
         env["AGENTCAD_VIEWER_HOME"] = str(runtime_dir())
