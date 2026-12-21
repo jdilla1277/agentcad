@@ -85,6 +85,15 @@ IDs to retrieve specific surfaces and edges before editing the saved baseline.
 - Use `agentcad render FILE --view top,front,right,iso` when orientation or a
   feature location is unclear. In a project, `agentcad context` reports the
   runtime, build root, current version, and recovery state.
+- **Hollow / internal cavity questions ("it doesn't look empty"):** Never
+  reassure from source-script intent alone, and never modify a valid design just
+  to make a preview look hollow. Inspect the exact displayed project/revision's
+  saved STEP geometry with `agentcad inspect FILE --cavity` (measured shell
+  count, underside closure, headroom, and wall thicknesses) plus B-rep cutaway
+  and underside renders (`agentcad render FILE --view iso,bottom,lower_iso --section x`)
+  and/or slice the live canonical viewer (`agentcad viewer configure --section x --camera lower_iso`).
+  Keep saved-geometry measurements distinct from estimates, and state clearly
+  what remains unverified if tools cannot establish a claim.
 
 Inspection is complete when you can describe the relevant geometry, its
 orientation and units, and any uncertainty that affects the requested result.
@@ -260,11 +269,15 @@ enough.
    retained revisions. The live viewer opens automatically and reuses an active
    tab on rebuilds. Always share `project_viewer.url` (or `url` from `view`);
    standalone HTML files (`viewer` / `snapshot`) are read-only offline snapshots.
-   Use `agentcad viewer open` to reopen the project, and `agentcad viewer status`
+   Use `agentcad viewer configure` (or MCP `viewer(action="configure", config=...)`)
+   to steer the active live tab's mode, camera preset, part isolation/ghosting,
+   comments/spec panel, or handoff note without spawning another viewer. Use
+   `agentcad viewer open` to reopen the project, and `agentcad viewer status`
    or `stop` for service diagnostics. On v2+ start with its previous/current
    comparison, then use Previous/Current, Overlay, and Parts without selecting
    files manually. Use `agentcad view old.step new.step` for an explicit
-   non-adjacent comparison.
+   non-adjacent comparison, and `agentcad review list` (or MCP `review_list` /
+   `review_reply` / `review_resolve`) to work through saved human feedback.
 
 **Read the validation report if invalid.** A `status: invalid_geometry` run
    already carries `validation`: the failing layer, free edges by ID with
@@ -557,9 +570,9 @@ sharing choice after restarting.
 
 | Command | Purpose |
 |---------|---------|
-| `agentcad inspect STEP` | Bounded topology, orientation, IDs, risk, and validation evidence |
+| `agentcad inspect STEP [--cavity]` | Bounded topology, orientation, IDs, cavity/hollowness evidence, risk, and validation |
 | `agentcad measure STEP` | Overall dimensions and feature sizes |
-| `agentcad render STEP --view SPEC` | Render orientation and feature evidence |
+| `agentcad render STEP --view SPEC [--section AXIS[=MM]]` | Render orientation, underside (`bottom,lower_iso`), and B-rep cutaway evidence |
 | `agentcad parts list REF` | List captured parts and stable part identities |
 | `agentcad parts show REF ID` | Isolate one versioned part |
 
@@ -600,6 +613,7 @@ Write the specification before building; run `check-spec` during Validate.
 |---------|---------|
 | `agentcad export STEP --format stl,glb` | Post-hoc mesh export |
 | `agentcad viewer open` | Open the live project review artifact |
+| `agentcad viewer configure` | Steer mode, camera, parts, panels, or handoff note in the active live tab |
 
 `--label` names a version; read the generated file from `outputs.step`.
 `--output` remains a deprecated compatibility alias and is not a path option.

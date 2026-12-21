@@ -192,9 +192,10 @@ COMMAND REFERENCE: CREATE AND IMPORT
     automatic prior-version comparison without disabling explicit diff commands.
 
 COMMAND REFERENCE: RENDER, EXPORT, AND REVIEW
-  agentcad viewer [open|status|stop]
-    Open the live project (default), inspect the local service, or stop it.
-    Its URL survives service restarts; the next viewed build starts it again.
+  agentcad viewer [open|configure|status|stop]
+    Open or configure the live project (default: open), inspect the local
+    service, or stop it. Its URL survives service restarts; the next viewed
+    build starts it again.
 
   agentcad render STEP --view SPEC [OPTIONS]
     Render PNGs after a run. SPEC accepts named views, `all`, custom
@@ -206,7 +207,7 @@ COMMAND REFERENCE: RENDER, EXPORT, AND REVIEW
 
   agentcad view FILE [FILE_B] [--overlay] [--measure] [--spec spec.json]
     Open an explicit browser review for STEP/STP or GLB; STEP auto-converts.
-    A second file opens synchronized A/B comparison, or a red/green overlay
+    A second file opens synchronized A/B comparison, or a blue/orange overlay
     with --overlay. Two STEP files also produce centered 2D projection and
     source-frame 3D volume artifacts. --measure embeds geometry measurements;
     --spec runs the checklist and opens Spec check mode. Measurement and spec
@@ -1100,4 +1101,4 @@ cli.add_command(viewer)
 if __name__ == "__main__":
     # Allow `python -m agentcad.cli ...`; without this the module imports
     # and exits silently. See also agentcad/__main__.py for `python -m agentcad`.
-    cli()
+    raise SystemExit(cli())

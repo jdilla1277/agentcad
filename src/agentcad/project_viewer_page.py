@@ -1,9 +1,51 @@
 """Persistent project shell; model snapshots remain independently usable."""
 
-PAGE = r'''<!doctype html>
+import base64
+
+FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100" '
+    'role="img" aria-label="AgentCAD AC logo">'
+    '<rect width="100" height="100" rx="20" fill="#4a2a4a"/>'
+    '<g transform="translate(-3 -3) scale(1.06)">'
+    '<path d="M13 74L13 35L29 26L45 35L45 74L34 74L34 60L24 60L24 74ZM24 41L29 38L34 41L34 49L24 49Z" fill="#b79bae" fill-rule="evenodd" transform="translate(3 -2.5)"/>'
+    '<polygon points="13,74 13,35 16,32.5 16,71.5" fill="#b79bae"/>'
+    '<polygon points="13,35 29,26 32,23.5 16,32.5" fill="#e8bbcc"/>'
+    '<polygon points="29,26 45,35 48,32.5 32,23.5" fill="#e8bbcc"/>'
+    '<polygon points="45,35 45,74 48,71.5 48,32.5" fill="#b79bae"/>'
+    '<polygon points="45,74 34,74 37,71.5 48,71.5" fill="#e8bbcc"/>'
+    '<polygon points="34,74 34,60 37,57.5 37,71.5" fill="#b79bae"/>'
+    '<polygon points="34,60 24,60 27,57.5 37,57.5" fill="#e8bbcc"/>'
+    '<polygon points="24,60 24,74 27,71.5 27,57.5" fill="#b79bae"/>'
+    '<polygon points="24,74 13,74 16,71.5 27,71.5" fill="#e8bbcc"/>'
+    '<polygon points="24,41 29,38 32,35.5 27,38.5" fill="#e8bbcc"/>'
+    '<polygon points="29,38 34,41 37,38.5 32,35.5" fill="#e8bbcc"/>'
+    '<polygon points="34,41 34,49 37,46.5 37,38.5" fill="#b79bae"/>'
+    '<polygon points="34,49 24,49 27,46.5 37,46.5" fill="#e8bbcc"/>'
+    '<polygon points="24,49 24,41 27,38.5 27,46.5" fill="#b79bae"/>'
+    '<path d="M13 74L13 35L29 26L45 35L45 74L34 74L34 60L24 60L24 74ZM24 41L29 38L34 41L34 49L24 49Z" fill="#faf4e1" fill-rule="evenodd"/>'
+    '<path d="M85 35L69 26L53 35L53 65L69 74L85 65L76 60L69 64L63 60L63 40L69 36L76 40Z" fill="#b79bae" fill-rule="evenodd" transform="translate(3 -2.5)"/>'
+    '<polygon points="85,35 69,26 72,23.5 88,32.5" fill="#e8bbcc"/>'
+    '<polygon points="69,26 53,35 56,32.5 72,23.5" fill="#e8bbcc"/>'
+    '<polygon points="53,35 53,65 56,62.5 56,32.5" fill="#b79bae"/>'
+    '<polygon points="53,65 69,74 72,71.5 56,62.5" fill="#e8bbcc"/>'
+    '<polygon points="69,74 85,65 88,62.5 72,71.5" fill="#e8bbcc"/>'
+    '<polygon points="85,65 76,60 79,57.5 88,62.5" fill="#e8bbcc"/>'
+    '<polygon points="76,60 69,64 72,61.5 79,57.5" fill="#e8bbcc"/>'
+    '<polygon points="69,64 63,60 66,57.5 72,61.5" fill="#e8bbcc"/>'
+    '<polygon points="63,60 63,40 66,37.5 66,57.5" fill="#b79bae"/>'
+    '<polygon points="63,40 69,36 72,33.5 66,37.5" fill="#e8bbcc"/>'
+    '<polygon points="69,36 76,40 79,37.5 72,33.5" fill="#e8bbcc"/>'
+    '<polygon points="76,40 85,35 88,32.5 79,37.5" fill="#e8bbcc"/>'
+    '<path d="M85 35L69 26L53 35L53 65L69 74L85 65L76 60L69 64L63 60L63 40L69 36L76 40Z" fill="#faf4e1" fill-rule="evenodd"/>'
+    '</g></svg>'
+)
+FAVICON_DATA_URI = "data:image/svg+xml;base64," + base64.b64encode(FAVICON_SVG.encode("utf-8")).decode("ascii")
+
+PAGE = (r'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AgentCAD · Live project</title>
+<link rel="icon" type="image/svg+xml" href="__FAVICON_URL__">
+<title>AgentCAD · Live project</title>''').replace("__FAVICON_URL__", FAVICON_DATA_URI) + r'''
 <style>
 * { box-sizing:border-box } body { margin:0; background:#efefef; color:#222;
 font:14px system-ui,sans-serif } header { height:46px; display:flex; gap:16px;
@@ -127,6 +169,8 @@ const snapshot = document.querySelector('#snapshot');
 const client = crypto.randomUUID();
 let current = null, pending = null, latestState = null, reconnecting = false;
 let restoreWarning = '';
+let lastAppliedConfigNonce = null;
+let lastAppliedResetNonce = undefined;
 let pinnedRevision = new URL(location.href).searchParams.get('revision');
 let pinnedView = new URL(location.href).searchParams.get('view');
 let pinnedVersion = new URL(location.href).searchParams.get('version');
@@ -286,11 +330,44 @@ function load(latest) {
   element.src = latest.artifact + '?live=1';
   frames.appendChild(element);
 }
+function maybeApplyViewerConfig() {
+  if (!current || pending) return;
+  const cfg = latestState?.viewer_config;
+  const resetNonce = latestState?.viewer_config_reset_nonce || null;
+  if (lastAppliedResetNonce === undefined) {
+    lastAppliedResetNonce = resetNonce;
+  }
+  if (!cfg || !cfg.config_nonce) {
+    const freshReset = Boolean(resetNonce && resetNonce !== lastAppliedResetNonce);
+    if (lastAppliedConfigNonce !== null || freshReset) {
+      send(current, 'agentcad:configure', {config: null, reset: true});
+    }
+    return;
+  }
+  if (cfg.config_nonce === lastAppliedConfigNonce) return;
+  send(current, 'agentcad:configure', {config: cfg, reset: false});
+}
 window.addEventListener('message', event => {
-  if (event.origin !== location.origin || !pending) return;
+  if (event.origin !== location.origin) return;
   const data = event.data || {};
-  const fromPending = event.source === pending.element.contentWindow;
   const fromCurrent = current && event.source === current.element.contentWindow;
+  if (fromCurrent && data.type === 'agentcad:configured') {
+    if (data.busy) {
+      restoreWarning = ' — ' + (data.busyReason || 'Finish current action to apply viewer update');
+      showStatus(); return;
+    }
+    lastAppliedConfigNonce = data.reset
+      ? null
+      : (data.nonce || latestState?.viewer_config?.config_nonce || lastAppliedConfigNonce);
+    if (data.reset) {
+      lastAppliedResetNonce = latestState?.viewer_config_reset_nonce || null;
+    }
+    restoreWarning = Array.isArray(data.warnings) && data.warnings.length ? ' — ' + data.warnings[0] : '';
+    showStatus();
+    return;
+  }
+  if (!pending) return;
+  const fromPending = event.source === pending.element.contentWindow;
   if (fromPending && data.type === 'agentcad:ready') {
     pending.ready = true;
     clearTimeout(pending.timer);
@@ -312,8 +389,14 @@ window.addEventListener('message', event => {
     current.element.classList.remove('pending');
     if (old) old.element.remove();
     snapshot.href = current.artifact; snapshot.hidden = false;
+    if (current.viewer_config?.config_nonce) {
+      lastAppliedConfigNonce = current.viewer_config.config_nonce;
+    } else if (!latestState?.viewer_config) {
+      lastAppliedConfigNonce = null;
+    }
     restoreWarning = data.fallback ? ' — Previous mode unavailable; showing current model' : '';
     showStatus();
+    maybeApplyViewerConfig();
   } else if (fromPending && data.type === 'agentcad:load-error') {
     discardPending(' — Preview did not load; keeping last good model');
   }
@@ -336,6 +419,7 @@ async function poll() {
     if (pending && latest && pending.artifact !== latest.artifact) discardPending('');
     if (latest && latest.artifact !== current?.artifact && !pending) load(latest);
     else if (pending?.ready && current) send(current, 'agentcad:capture');
+    else maybeApplyViewerConfig();
   } catch (_) { reconnecting = true; }
   showStatus();
   setTimeout(poll, document.hidden ? 10000 : 1000);

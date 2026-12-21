@@ -23,7 +23,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from agentcad.versioning import atomic_write_json
 
-PROTOCOL = 5
+PROTOCOL = 6
 _VIEW_ID_RE = re.compile(r"[a-zA-Z0-9_-]{1,80}\Z")
 
 
@@ -131,6 +131,7 @@ def publish(root: Path, version_dir: Path, *, started_ns: int) -> bool:
             record["latest"] = {"version": number, "label": meta["label"],
                                 "artifact": f"artifacts/{number}/viewer.html"}
             record["active"] = dict(record["latest"])
+            record.pop("viewer_config", None)
         if started_ns >= record.get("attempt", {}).get("started_ns", 0):
             record["attempt"] = {"status": "success", "label": meta["label"],
                                  "started_ns": started_ns, "finished_at": time.time()}
@@ -183,18 +184,58 @@ def service_status(*, require_protocol=True):
 
 def ensure_service():
     with locked("startup"):
-        state = service_status()
+        state = service_status(require_protocol=False)
         if state["running"]:
             from agentcad.commands.feedback import _resolve_feedback_url
 
-            if state.get("feedback_recipient") != _resolve_feedback_url():
+            running_proto = state.get("protocol")
+            expected_recipient = _resolve_feedback_url()
+            if running_proto == PROTOCOL:
+                if state.get("feedback_recipient") != expected_recipient:
+                    raise ViewerUnavailable(
+                        "Viewer feedback recipient differs from this invocation. "
+                        "Run 'agentcad viewer stop', then 'agentcad viewer open' "
+                        "with the intended AGENTCAD_FEEDBACK_URL (and the same --build-dir, if set). "
+                        "Review the destination and sharing choice in the reopened viewer."
+                    )
+                return configuration()
+            # Auto-upgrade an older managed viewer service via its authenticated /stop
+            # control endpoint so upgrades don't fail silently. Never downgrade a newer
+            # protocol listener, silently swap feedback recipients, or signal a PID from disk.
+            if (
+                "feedback_recipient" in state
+                and state.get("feedback_recipient") != expected_recipient
+            ):
                 raise ViewerUnavailable(
                     "Viewer feedback recipient differs from this invocation. "
                     "Run 'agentcad viewer stop', then 'agentcad viewer open' "
                     "with the intended AGENTCAD_FEEDBACK_URL (and the same --build-dir, if set). "
                     "Review the destination and sharing choice in the reopened viewer."
                 )
-            return configuration()
+            if type(running_proto) is int and 0 < running_proto < PROTOCOL:
+                config = configuration()
+                try:
+                    request(config, "stop", {})
+                except (OSError, ValueError, HTTPException) as exc:
+                    raise ViewerUnavailable(
+                        "Viewer protocol mismatch. Run 'agentcad viewer stop', "
+                        "then reopen the viewer with this installation."
+                    ) from exc
+                stop_deadline = time.monotonic() + 4
+                while time.monotonic() < stop_deadline:
+                    if not service_status(require_protocol=False)["running"]:
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise ViewerUnavailable(
+                        "Viewer protocol mismatch and the previous viewer did not stop in time. "
+                        "Run 'agentcad viewer stop', then reopen the viewer with this installation."
+                    )
+            else:
+                raise ViewerUnavailable(
+                    "Viewer protocol mismatch. Run 'agentcad viewer stop', "
+                    "then reopen the viewer with this installation."
+                )
         configuration()
         env = os.environ.copy()
         env["AGENTCAD_VIEWER_HOME"] = str(runtime_dir())
@@ -336,6 +377,10 @@ def publish_view(
         record["last_view"] = item
         if activate:
             record["active"] = item
+            if item.get("viewer_config"):
+                record["viewer_config"] = item["viewer_config"]
+            else:
+                record.pop("viewer_config", None)
         atomic_write_json(project_record(token), record)
     return item
 
@@ -451,6 +496,67 @@ def open_project(root: Path, open_browser):
                 request(config, "release", {"project": token})
     return {"url": url, "canonical_url": url, "latest_version": claim["version"],
             "comments_enabled": True, "opened": opened, "reused": claim["reused"]}
+
+
+def set_viewer_config(root: Path, viewer_config: dict | None, *, clear: bool = False) -> dict | None:
+    """Persist or clear the active declarative ViewerConfig for a project."""
+    from agentcad.viewer_config import make_config_nonce, normalize_viewer_config
+
+    root = Path(root).resolve()
+    token = project_token(root)
+    normalized = None if clear or viewer_config is None else normalize_viewer_config(viewer_config)
+    with locked():
+        record = read_json(project_record(token), {})
+        if (
+            not record.get("latest")
+            and not record.get("experimental_changes")
+            and not record.get("views")
+        ):
+            raise ViewerUnavailable(
+                "No completed project viewer. Run a build or 'agentcad view <file>' first."
+            )
+        if clear or normalized is None:
+            record.pop("viewer_config", None)
+            record["viewer_config_reset_nonce"] = make_config_nonce()
+        else:
+            record["viewer_config"] = normalized
+        atomic_write_json(project_record(token), record)
+    return normalized
+
+
+def configure_project(
+    root: Path,
+    viewer_config: dict | None,
+    open_browser,
+    *,
+    launch_browser: bool = True,
+    clear: bool = False,
+) -> dict:
+    """Apply declarative ViewerConfig to the live project viewer, reusing any open tab."""
+    root = Path(root).resolve()
+    applied = set_viewer_config(root, viewer_config, clear=clear)
+    token = project_token(root)
+    config = ensure_service()
+    url = f"http://127.0.0.1:{config['port']}/projects/{token}/"
+    opened = False
+    reused = False
+    if launch_browser:
+        claim = request(config, "open", {"project": token})
+        reused = bool(claim["reused"])
+        if not reused:
+            try:
+                opened = open_browser(url) is not False
+            finally:
+                if not opened:
+                    request(config, "release", {"project": token})
+    return {
+        "url": url,
+        "canonical_url": url,
+        "comments_enabled": True,
+        "opened": opened,
+        "reused": reused,
+        "viewer_config": applied,
+    }
 
 
 def handoff(root: Path, version_dir: Path, *, open_view: bool):

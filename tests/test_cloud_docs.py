@@ -97,3 +97,34 @@ def test_oversized_reply_is_rejected(monkeypatch):
  result=CliRunner().invoke(cli,['cloud','docs','first-cloud-build'])
  assert result.exit_code==1
  assert json.loads(result.stdout)['reason']=='invalid_docs_response'
+
+
+def test_enriched_service_metadata_is_preserved_without_breaking_schema_v1(monkeypatch):
+ enriched_index = {
+  **INDEX,
+  'handoffs': {'api_keys': {'url': 'https://agentcad.dev/account/api-keys?utm_medium=ai_agent&utm_content=docs_json', 'how': 'Create your key in the browser.'}},
+  'about': {'agents_url': 'https://agentcad.dev/agents', 'llms_txt_url': 'https://agentcad.dev/llms.txt'},
+ }
+ enriched_page = {
+  **PAGE,
+  'markdown_url': 'https://agentcad.dev/docs/cloud/first-cloud-build.md',
+  'json_url': 'https://agentcad.dev/docs/cloud/first-cloud-build.json',
+  'handoffs': enriched_index['handoffs'],
+  'about': enriched_index['about'],
+ }
+ install(monkeypatch, lambda request: httpx.Response(200, json=enriched_index if request.url.path == '/api/docs/cloud' else enriched_page))
+ idx_json = CliRunner().invoke(cli, ['cloud', 'docs', '--format', 'json'])
+ assert idx_json.exit_code == 0, idx_json.output
+ parsed_idx = json.loads(idx_json.stdout)
+ assert parsed_idx['about']['llms_txt_url'] == 'https://agentcad.dev/llms.txt'
+ assert 'utm_medium=ai_agent' in parsed_idx['handoffs']['api_keys']['url']
+
+ page_md = CliRunner().invoke(cli, ['cloud', 'docs', 'first-cloud-build'])
+ assert page_md.exit_code == 0, page_md.output
+ assert page_md.stdout == PAGE['content']
+
+ page_json = CliRunner().invoke(cli, ['cloud', 'docs', 'first-cloud-build', '--format', 'json'])
+ assert page_json.exit_code == 0, page_json.output
+ parsed_page = json.loads(page_json.stdout)
+ assert parsed_page['markdown_url'] == 'https://agentcad.dev/docs/cloud/first-cloud-build.md'
+ assert parsed_page['about']['agents_url'] == 'https://agentcad.dev/agents'

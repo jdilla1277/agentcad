@@ -87,6 +87,7 @@ def resolve_recorded_version_assets(
             "version": version,
             "label": label,
             "version_dir": version_dir,
+            "glb": _existing_file(version_dir / "output.glb"),
             "parts": parts,
             "groups": groups,
             "preview_png": _existing_file(version_dir / "preview.png"),
@@ -184,6 +185,7 @@ def viewer_capabilities(
     return {
         "canonical": live_ok,
         "live_updates": live_ok,
+        "configurable": live_ok,
         "comments_enabled": bool(
             live_ok and project_viewer.get("comments_enabled", True)
         ),

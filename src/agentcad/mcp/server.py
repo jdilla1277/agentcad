@@ -19,6 +19,32 @@ from agentcad.cli import cli
 from agentcad.cloud import CloudError, cloud_call
 from agentcad.mcp import image_ui
 
+_CLOSED_LOCAL_TOOLS = frozenset({
+    "render",
+    "deliver_image",
+    "import_cad",
+    "inspect",
+    "run",
+    "run_status",
+    "promote",
+    "changes_list",
+    "changes_show",
+    "changes_compare",
+    "changes_restore",
+    "changes_repair",
+    "viewer",
+    "view",
+    "review_list",
+    "review_show",
+    "review_comment",
+    "review_reply",
+    "review_mark_addressed",
+    "review_resolve",
+    "review_reopen",
+    "feedback",
+})
+
+
 class AgentCADMCP(FastMCP):
     async def list_tools(self):
         tools = await super().list_tools()
@@ -33,7 +59,7 @@ class AgentCADMCP(FastMCP):
                     "Explicit per-call WIP opt-in. Must be true for retained changes, declared checks, stage, promote and authored-run retry/status; default false."
                 )
                 tool.description += "\nWIP change workflows require experimental_changes=true on every call; ordinary CAD calls default to false."
-            if tool.name.startswith("cloud_") or tool.name in {"render", "deliver_image", "import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
+            if tool.name.startswith("cloud_") or tool.name in _CLOSED_LOCAL_TOOLS:
                 tool.inputSchema["additionalProperties"] = False
         return tools
 
@@ -46,7 +72,7 @@ class AgentCADMCP(FastMCP):
             raise ValueError(f"Invalid {name} arguments: experimental_changes must be a boolean.")
         # FastMCP otherwise drops unknown arguments before calling a tool.
         # Closed tool contracts must reject unsupported options before work.
-        if name.startswith("cloud_") or name in {"render", "deliver_image", "import_cad", "inspect", "run", "run_status", "promote", "changes_list", "changes_show", "changes_compare", "changes_restore", "changes_repair", "viewer", "feedback"}:
+        if name.startswith("cloud_") or name in _CLOSED_LOCAL_TOOLS:
             import jsonschema
 
             tool = self._tool_manager.get_tool(name)
@@ -61,6 +87,14 @@ class AgentCADMCP(FastMCP):
 
 
 mcp = AgentCADMCP(name="agentcad", instructions=(
+    "AgentCAD local and cloud CAD tools. Default runtime is build123d (CadQuery is explicit "
+    "compatibility mode via runtime='cadquery'). Follow the five-stage workflow: "
+    "Inspect -> Specify -> Build -> Validate -> Deliver. A successful command or accepted cloud "
+    "job does not authorize delivery: verify valid geometry, delivery_readiness.ready, any "
+    "spec.json verdict, and rendered views separately. Local tools run offline with no account; "
+    "cloud_* tools target AgentCAD Cloud and never require users to paste API keys into chat. "
+    "Live agent docs, setup chooser, and recipes: https://agentcad.dev/agents and "
+    "https://agentcad.dev/llms.txt. "
     "Local inspect and render include an image viewer in MCP Apps-capable hosts. "
     "Use that attached viewer for human-visible images; do not replace it with Markdown file links. "
     "PNG attachments let the agent inspect images; a successful tool response does not prove human display. "
@@ -72,6 +106,14 @@ mcp = AgentCADMCP(name="agentcad", instructions=(
     "do not invent sandbox: URLs for Mac paths. Verify final links and inline display "
     "separately. Remote/cloud filesystems are not automatically shared."
 ))
+
+_READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+_WRITE_IDEMPOTENT = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+_CLOUD_READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+_CLOUD_WRITE_IDEMPOTENT = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+_CLOUD_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
+_CLOUD_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
 
 
 @mcp.resource(image_ui.URI, name="AgentCAD inspection and render images", mime_type=image_ui.MIME_TYPE,
@@ -97,7 +139,7 @@ async def _cloud_tool(operation, **kwargs):
     return {**result, "_exit_code": 1 if result.get("status") in {"error", "failed"} else 0}
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_create_project(name: str, runtime: Literal["build123d", "cadquery"] = "build123d") -> dict:
     """Create an account-owned cloud project. Runtime is build123d or cadquery.
 
@@ -108,25 +150,55 @@ async def cloud_create_project(name: str, runtime: Literal["build123d", "cadquer
     return await _cloud_tool("create_project", name=name, runtime=runtime)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_READ)
 async def cloud_projects() -> dict:
     """List cloud projects owned by the configured API account."""
     return await _cloud_tool("projects")
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+@mcp.tool(annotations=_CLOUD_READ)
+async def cloud_billing_prices() -> dict:
+    """Read the compute rate, minimum, and maximum charge before submitting a job."""
+    return await _cloud_tool("billing_prices")
+
+
+@mcp.tool(annotations=_CLOUD_READ)
+async def cloud_billing() -> dict:
+    """Read promotional/paid cloud credits and reservations in USD. Does not start payment."""
+    return await _cloud_tool("billing")
+
+
+@mcp.tool(annotations=_CLOUD_READ)
+async def cloud_billing_statement(limit: int = 50, before: str | None = None) -> dict:
+    """Read credit and usage ledger entries. Use returned next_cursor as before. No payment action."""
+    return await _cloud_tool("billing_statement", limit=limit, before=before)
+
+
+@mcp.tool(annotations=_CLOUD_WRITE_IDEMPOTENT)
+async def cloud_billing_top_up(amount_usd: str, idempotency_key: str, accepted_credit_terms_version: str, test_mode: bool = False) -> dict:
+    """Create a Stripe Checkout link after the owner agrees the amount and prepaid credit terms (https://agentcad.dev/terms/credits). Save/reuse the request key. Defaults to live mode; pass test_mode=True only for test checkouts."""
+    return await _cloud_tool("billing_top_up", amount_usd=amount_usd, idempotency_key=idempotency_key, accepted_credit_terms_version=accepted_credit_terms_version, test_mode=test_mode)
+
+
+@mcp.tool(annotations=_CLOUD_READ)
+async def cloud_billing_top_up_status(top_up_id: str, test_mode: bool = False) -> dict:
+    """Read Stripe checkout confirmation and credited USD. A return URL is not proof of payment. Defaults to live mode."""
+    return await _cloud_tool("billing_top_up_status", top_up_id=top_up_id, test_mode=test_mode)
+
+
+@mcp.tool(annotations=_CLOUD_READ)
 async def cloud_retention() -> dict:
     """Read account retention and daily deletion status."""
     return await _cloud_tool("retention")
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+@mcp.tool(annotations=_CLOUD_READ)
 async def cloud_retention_preview(delete_after_seconds: Literal[3600, 86400, 604800, 2592000] | None) -> dict:
     """Preview an account-wide policy. Null means Keep. Obtain owner confirmation before applying deletion."""
     return await _cloud_tool("retention_preview", delete_after_seconds=delete_after_seconds)
 
 
-@mcp.tool(annotations=ToolAnnotations(destructiveHint=True, idempotentHint=False))
+@mcp.tool(annotations=_CLOUD_DESTRUCTIVE)
 async def cloud_retention_set(delete_after_seconds: Literal[3600, 86400, 604800, 2592000] | None,
                               expected_revision: int, confirmation: str) -> dict:
     """Apply the exact owner-approved preview. Existing files are affected; expiration is irreversible."""
@@ -134,19 +206,19 @@ async def cloud_retention_set(delete_after_seconds: Literal[3600, 86400, 604800,
                              expected_revision=expected_revision, confirmation=confirmation)
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+@mcp.tool(annotations=_CLOUD_READ)
 async def cloud_activity(limit: int = 25, cursor: str | None = None) -> dict:
     """Read account-owned cloud job activity, newest first. Use next_cursor for another page, limit 1–100."""
     return await _cloud_tool("activity", limit=limit, cursor=cursor)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_READ)
 async def cloud_project(project: str) -> dict:
     """Read a returned cloud project ID and its version count."""
     return await _cloud_tool("project", project=project)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_run(project: str, script: str, label: str, cwd: str | None = None, idempotency_key: str | None = None,
                     export_glb: bool = False) -> dict:
     """Upload one explicit UTF-8 .py CAD script (at most 256 KiB) to a cloud project.
@@ -164,7 +236,7 @@ async def cloud_run(project: str, script: str, label: str, cwd: str | None = Non
     return await _cloud_tool("run", project=project, script=script, label=label, cwd=cwd, idempotency_key=idempotency_key, export_glb=export_glb)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_import(project: str, file: str, cwd: str | None = None, idempotency_key: str | None = None) -> dict:
     """Upload one explicit .step/.stp file (at most 20 MiB) to a cloud project.
 
@@ -174,7 +246,7 @@ async def cloud_import(project: str, file: str, cwd: str | None = None, idempote
     return await _cloud_tool("import_step", project=project, file=file, cwd=cwd, idempotency_key=idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_READ)
 async def cloud_measure(project: str, version: int) -> dict:
     """Read stored cloud-version measurements using returned project/version IDs.
 
@@ -183,7 +255,7 @@ async def cloud_measure(project: str, version: int) -> dict:
     return await _cloud_tool("measure", project=project, version=version)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_inspect(project: str, version: int, ids: bool = False, summary: bool = False, limit: int = 100,
                   validate_only: bool = False, idempotency_key: str | None = None) -> dict:
     """Inspect a stored cloud version; returns a job to poll with cloud_job.
@@ -195,7 +267,7 @@ async def cloud_inspect(project: str, version: int, ids: bool = False, summary: 
                        validate_only=validate_only, idempotency_key=idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_check_spec(project: str, version: int, spec_file: str, cwd: str | None = None, idempotency_key: str | None = None) -> dict:
     """Upload one explicit JSON spec (at most 256 KiB); returns a verification job.
 
@@ -206,7 +278,7 @@ async def cloud_check_spec(project: str, version: int, spec_file: str, cwd: str 
     return await _cloud_tool("check_spec", project=project, version=version, spec_file=spec_file, cwd=cwd, idempotency_key=idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_render(project: str, version: int, idempotency_key: str | None = None) -> dict:
     """Request the fixed 800x600 isometric PNG of a cloud version; returns a job.
 
@@ -216,7 +288,7 @@ async def cloud_render(project: str, version: int, idempotency_key: str | None =
     return await _cloud_tool("render", project=project, version=version, idempotency_key=idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_diff(project: str, from_version: int, to_version: int, idempotency_key: str | None = None) -> dict:
     """Compare two stored versions in one cloud project; returns a job.
 
@@ -228,7 +300,7 @@ async def cloud_diff(project: str, from_version: int, to_version: int, idempoten
     return await _cloud_tool("diff", project=project, from_version=from_version, to_version=to_version, idempotency_key=idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_READ)
 async def cloud_job(project: str, job: str, wait_seconds: int = 0, experimental_changes: bool = False) -> dict:
     """Read a cloud job and, when complete, its nested result or measurement.
 
@@ -241,7 +313,7 @@ async def cloud_job(project: str, job: str, wait_seconds: int = 0, experimental_
     return await _cloud_tool("job", project=project, job=job, wait_seconds=wait_seconds, experimental_changes=experimental_changes)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_export(project: str, version: int, formats: list[Literal["stl", "obj", "glb"]],
                        idempotency_key: str | None = None) -> dict:
     """Export a saved cloud version to whole-model meshes without rebuilding CAD.
@@ -254,7 +326,7 @@ async def cloud_export(project: str, version: int, formats: list[Literal["stl", 
     return await _cloud_tool("export", project=project, version=version, formats=formats, idempotency_key=idempotency_key)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_download(project: str, destination: str, job: str | None = None, kind: Literal["step", "render", "report", "stl", "obj", "glb"] = "step",
                    version: int | None = None, path: str | None = None, cwd: str | None = None, overwrite: bool = False) -> dict:
     """Download a private STEP, PNG, JSON report, or exported mesh to a local file.
@@ -269,7 +341,7 @@ async def cloud_download(project: str, destination: str, job: str | None = None,
                        version=version, path=path, cwd=cwd, overwrite=overwrite)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_stage(project: str, script: str, label: str, idempotency_key: str,
                       requirements_file: str | None = None, experimental_changes: bool = False,
                       cwd: str | None = None) -> dict:
@@ -286,7 +358,7 @@ async def cloud_stage(project: str, script: str, label: str, idempotency_key: st
                              experimental_changes=experimental_changes, cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_READ)
 async def cloud_change(project: str, revision: str, experimental_changes: bool = False) -> dict:
     """WIP: read exact retained checks, source and geometry references, including incomplete attempts.
 
@@ -295,7 +367,7 @@ async def cloud_change(project: str, revision: str, experimental_changes: bool =
     return await _cloud_tool("change", project=project, revision=revision, experimental_changes=experimental_changes)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def cloud_change_download(project: str, revision: str, destination: str,
                                 kind: Literal["step", "source"] = "step",
                                 experimental_changes: bool = False, overwrite: bool = False,
@@ -367,6 +439,11 @@ def _build_args(args: list[str], build_dir: str | None) -> list[str]:
     return [*args, "--build-dir", build_dir] if build_dir is not None else args
 
 
+def _review_args(subargs: list[str], build_dir: str | None) -> list[str]:
+    prefix = ["review", "--build-dir", build_dir] if build_dir is not None else ["review"]
+    return [*prefix, *subargs]
+
+
 def _experimental(args, experimental_changes):
     return [*args, "--experimental-changes"] if experimental_changes else args
 
@@ -412,7 +489,7 @@ def _with_region_map_image(result, *, cwd):
                           structuredContent=result)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_CLOUD_WRITE)
 async def feedback(message: str | None = None, report: str | None = None,
                    local_only: bool = False, send: bool = False, diagnostics: bool = False,
                    reviewed_payload: dict | None = None, max_entries: int = 10,
@@ -537,7 +614,7 @@ def _with_images(result, media, *, cwd, image_root=None, keep_core=False, full_r
     return package(result, attachments)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE)
 def import_cad(
     file: str,
     cwd: str,
@@ -689,7 +766,7 @@ def import_cad(
                         full_response=full_response)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE)
 def run(
     script: str,
     cwd: str,
@@ -787,7 +864,7 @@ def run(
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 def run_status(idempotency_key: str, cwd: str, build_dir: str | None = None,
                experimental_inspect: bool = False, experimental_changes: bool = False) -> dict:
     """Read the original authored run by key without executing source or selecting work.
@@ -825,7 +902,7 @@ def _workspace_images(references, delivery_dir, *, cwd):
             'presentation': 'Use the delivered_path with the client-supported file presentation. Copied bytes do not establish that a link opens or displays inline. Do not invent a sandbox: URI for a Mac filesystem path.'}
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True))
+@mcp.tool(annotations=_WRITE_IDEMPOTENT)
 def deliver_image(file: str, sha256: str, delivery_dir: str, cwd: str) -> dict:
     """Deliver an existing saved PNG to the current chat's shared workspace.
 
@@ -850,7 +927,7 @@ def deliver_image(file: str, sha256: str, delivery_dir: str, cwd: str) -> dict:
             'workspace_delivery': delivery, '_exit_code': 1 if failed else 0}
 
 
-@mcp.tool(meta=image_ui.TOOL_META)
+@mcp.tool(meta=image_ui.TOOL_META, annotations=_WRITE_IDEMPOTENT)
 def render(
     step_file: str,
     view: str,
@@ -861,16 +938,23 @@ def render(
     no_fit: bool = False,
     build_dir: str | None = None,
     highlight: str | None = None,
+    section: str | None = None,
+    section_flip: bool = False,
     delivery_dir: str | None = None,
 ) -> dict:
-    """Render PNG views of an existing STEP file.
+    """Render PNG views (including OCCT B-rep cutaway sections and underside views) of an existing STEP file.
 
     MCP Apps-capable clients receive a viewer for the saved views automatically.
     Use the attached viewer for the human; do not fabricate Markdown image URLs.
 
+    When a user questions whether a part is hollow or open, pass section (e.g.
+    section='x' or section='x=0') with view='iso,bottom,lower_iso' to produce
+    physically exact B-rep cutaway PNGs with highlighted cut caps plus saved-
+    geometry cavity_evidence without altering the saved STEP model.
+
     Args:
         step_file: Path to the STEP file.
-        view: View spec (front,right,iso,all or custom angle az:el).
+        view: View spec (front,back,left,right,top,bottom,iso,lower_iso,all or custom angle az:el).
         cwd: Source project directory (or a subdirectory).
         build_dir: Optional artifact/history root, relative to the project root.
             Overrides agentcad.toml for this call only. Use returned artifact paths.
@@ -879,6 +963,9 @@ def render(
         focus: Camera focus point as x,y,z.
         no_fit: Skip FitAll (requires focus).
         highlight: Use "validation" to mark failing edges/vertices in red and return the report.
+        section: Optional B-rep cutaway plane spec X|Y|Z[=OFFSET_MM] (defaults to
+            bounding-box midpoint; leading '-' flips the kept half-space, e.g. 'x', 'x=0', '-y=10').
+        section_flip: Flip the kept half-space of section (keep coord >= offset instead of <= offset).
         delivery_dir: Optional existing absolute workspace supplied by the client
             for the current chat, shared with this local MCP process. Copies
             each finished PNG and returns both paths and hashes. The agent
@@ -890,6 +977,10 @@ def render(
     args = ["render", step_file, "--view", view]
     if highlight is not None:
         args.extend(["--highlight", highlight])
+    if section is not None:
+        args.extend(["--section", section])
+    if section_flip:
+        args.append("--section-flip")
     if zoom is not None:
         args.extend(["--zoom", str(zoom)])
     if name:
@@ -927,7 +1018,7 @@ def render(
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE_IDEMPOTENT)
 def export(step_file: str, formats: str, cwd: str, build_dir: str | None = None) -> dict:
     """Export a STEP file to mesh formats (stl, glb, obj).
 
@@ -945,7 +1036,7 @@ def export(step_file: str, formats: str, cwd: str, build_dir: str | None = None)
     return _invoke(_build_args(["export", step_file, "--format", formats], build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 def measure(
     file: str,
     cwd: str,
@@ -996,12 +1087,13 @@ def measure(
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool(meta=image_ui.TOOL_META)
+@mcp.tool(meta=image_ui.TOOL_META, annotations=_WRITE_IDEMPOTENT)
 def inspect(
     file: str,
     cwd: str,
     ids: bool = False,
     summary: bool = False,
+    cavity: bool = False,
     limit: int | None = None,
     no_limit: bool = False,
     build_dir: str | None = None,
@@ -1060,6 +1152,9 @@ def inspect(
             Overrides agentcad.toml for this call only. Use returned artifact paths.
         ids: Include per-feature ID lists.
         summary: Include compact face/edge clusters.
+        cavity: Measure saved-geometry cavity/hollowness facts (internal void
+            shells, underside closure, center headroom, wall thicknesses) directly
+            from saved B-rep geometry without modifying the model.
         limit: Optional maximum records per ID list and IDs per summary cluster.
         no_limit: Return complete ID lists. Can be very large.
         entity_id: Retrieve one typed ID from an imported or run-generated baseline's geometry manifest,
@@ -1182,6 +1277,8 @@ def inspect(
         args.append("--ids")
     if summary:
         args.append("--summary")
+    if cavity:
+        args.append("--cavity")
     if limit is not None:
         args.extend(["--limit", str(limit)])
     if no_limit:
@@ -1209,7 +1306,7 @@ def inspect(
     return packaged
 
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE_IDEMPOTENT)
 def check_spec(file: str, spec_file: str | None = None, cwd: str | None = None, build_dir: str | None = None,
                complete: bool = False, experimental_changes: bool = False) -> dict:
     """Check a file/spec or inspect a retained revision's pinned check receipt.
@@ -1240,7 +1337,7 @@ def check_spec(file: str, spec_file: str | None = None, cwd: str | None = None, 
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE)
 def promote(idempotency_key: str, cwd: str, revision: str | None = None,
             status: bool = False, target: Literal["cad"] = "cad",
             build_dir: str | None = None, experimental_changes: bool = False) -> dict:
@@ -1265,7 +1362,7 @@ def promote(idempotency_key: str, cwd: str, revision: str | None = None,
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 def changes_list(cwd: str, build_dir: str | None = None, limit: int = 20, before: str | None = None,
                  experimental_changes: bool = False) -> dict:
     """Read retained CAD attempts, including failures and interrupted work.
@@ -1282,7 +1379,7 @@ def changes_list(cwd: str, build_dir: str | None = None, limit: int = 20, before
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 def changes_show(revision: str, cwd: str, build_dir: str | None = None,
                  experimental_changes: bool = False) -> dict:
     """Read a retained revision's verified source, geometry, checks and diagnostics.
@@ -1299,7 +1396,7 @@ def changes_show(revision: str, cwd: str, build_dir: str | None = None,
     return _invoke(_build_args(_experimental(["changes", "show", revision], experimental_changes), build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 def changes_compare(baseline: str, revision: str, cwd: str, build_dir: str | None = None,
                     experimental_changes: bool = False) -> dict:
     """Compare exact retained revisions' saved measurements, checks and policies.
@@ -1315,7 +1412,7 @@ def changes_compare(baseline: str, revision: str, cwd: str, build_dir: str | Non
     return _invoke(_build_args(_experimental(["changes", "compare", baseline, revision], experimental_changes), build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE)
 def changes_restore(idempotency_key: str, cwd: str, revision: str | None = None,
                     label: str | None = None, status: bool = False,
                     build_dir: str | None = None, experimental_changes: bool = False) -> dict:
@@ -1339,7 +1436,7 @@ def changes_restore(idempotency_key: str, cwd: str, revision: str | None = None,
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE)
 def changes_repair(idempotency_key: str, cwd: str, revision: str | None = None,
                    source: str | None = None, label: str | None = None,
                    params: str | None = None, status: bool = False,
@@ -1369,7 +1466,7 @@ def changes_repair(idempotency_key: str, cwd: str, revision: str | None = None,
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 def docs(
     section: str | None = None,
     runtime: str | None = None,
@@ -1394,7 +1491,7 @@ def docs(
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 def context(cwd: str, build_dir: str | None = None, experimental_changes: bool = False) -> dict:
     """Show project state, including interrupted-version recovery candidates.
 
@@ -1406,7 +1503,7 @@ def context(cwd: str, build_dir: str | None = None, experimental_changes: bool =
     return _invoke(_build_args(_experimental(["context"], experimental_changes), build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE)
 def recover(version_dir: str, cwd: str, make_current: bool = False, build_dir: str | None = None,
             experimental_changes: bool = False) -> dict:
     """Validate and reconcile an interrupted version directory safely.
@@ -1424,7 +1521,7 @@ def recover(version_dir: str, cwd: str, make_current: bool = False, build_dir: s
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE_IDEMPOTENT)
 def diff(ref1: str, ref2: str, cwd: str, build_dir: str | None = None) -> dict:
     """Compare two versions by number or label.
 
@@ -1438,11 +1535,34 @@ def diff(ref1: str, ref2: str, cwd: str, build_dir: str | None = None) -> dict:
     return _invoke(_build_args(["diff", ref1, ref2], build_dir), cwd=cwd)
 
 
-@mcp.tool()
-def viewer(cwd: str, action: Literal["open", "status", "stop"] = "open",
-           build_dir: str | None = None, experimental_changes: bool = False,
-           revision: str | None = None) -> dict:
-    """Open/follow a project, read viewer state, or stop the local service.
+@mcp.tool(annotations=_WRITE_IDEMPOTENT)
+def viewer(
+    cwd: str,
+    action: Literal["open", "status", "stop", "configure"] = "open",
+    build_dir: str | None = None,
+    experimental_changes: bool = False,
+    revision: str | None = None,
+    config: dict[str, Any] | None = None,
+    reset_config: bool = False,
+    open_browser: bool = True,
+) -> dict:
+    """Open, configure, read status for, or stop the canonical local project viewer.
+
+    Use action='configure' (or pass config to action='open') to steer the
+    active live viewer tab in place without spawning a separate viewer. Each
+    configure call replaces the active viewer_config (use reset_config=True to
+    clear it).
+
+    ViewerConfig keys:
+      mode: 'single-a'|'single-b'|'side-by-side'|'overlay'|'agent-view'|'parts'|'spec'
+      camera: {'preset': 'iso'|'top'|'bottom'|'front'|'back'|'left'|'right'|'lower_iso'}
+              or {'position': [x, y, z], 'target': [x, y, z]} (CAD mm)
+      parts: {'selected', 'focus', 'isolated': [...], 'hidden': [...],
+              'focus_group', 'isolated_groups': [...], 'hidden_groups': [...],
+              'ghost_rest': bool}
+      section: {'enabled': bool, 'axis': 'x'|'y'|'z', 'offset_mm': float, 'flip': bool}
+      panels: {'spec_open': bool, 'comments_open': bool}
+      handoff: {'label': str, 'note': str, 'selected_entity_ids': [...]}
 
     Experimental projects require experimental_changes=true to open. They
     follow working geometry, distinguish accepted delivery, and label older
@@ -1455,30 +1575,196 @@ def viewer(cwd: str, action: Literal["open", "status", "stop"] = "open",
     args = _experimental(["viewer", action], experimental_changes)
     if revision is not None:
         args.extend(["--revision", revision])
+    if config is not None:
+        args.extend(["--config-json", json.dumps(config)])
+    if reset_config:
+        args.append("--reset-config")
+    if not open_browser:
+        args.append("--no-open")
     return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
-@mcp.tool()
-def view(file: str, cwd: str, build_dir: str | None = None, validation: bool = False,
-         experimental_changes: bool = False) -> dict:
-    """Open a GLB, STEP, or retained revision in the canonical live viewer.
+@mcp.tool(annotations=_WRITE_IDEMPOTENT)
+def view(
+    file: str,
+    cwd: str,
+    file_b: str | None = None,
+    overlay: bool = False,
+    measure: bool = False,
+    spec_file: str | None = None,
+    validation: bool = False,
+    config: dict[str, Any] | None = None,
+    open_browser: bool = True,
+    build_dir: str | None = None,
+    experimental_changes: bool = False,
+) -> dict:
+    """Open a GLB, STEP, comparison pair, or retained revision in the canonical live viewer.
 
     Routes through the local loopback HTTP viewer service with persistent
     review comments enabled (auto-initializing the project if needed). Share
     the returned canonical url / project_viewer.url with the human; snapshot_url
-    is an offline read-only fallback.
+    is an offline read-only fallback. Pass config (ViewerConfig: mode, camera,
+    parts {selected, focus, isolated, hidden, focus_group, isolated_groups,
+    hidden_groups, ghost_rest}, section, panels {spec_open, comments_open},
+    handoff {label, note, selected_entity_ids}) to configure the initial view.
 
     Args:
         file: GLB/STEP path, or retained revision ID to review its diagnostic
-            geometry and check receipt without changing current. Its response
-            includes the canonical live HTTP url (pinned to that view/revision),
-            viewer_capabilities, and an offline snapshot path.
+            geometry and check receipt without changing current.
+        file_b: Optional second GLB/STEP file to open in side-by-side or overlay diff mode.
+        overlay: With file_b, open in tinted overlay comparison mode.
+        measure: Embed measurement review data in Spec check mode.
+        spec_file: Optional JSON spec file to run check-spec in Spec check mode.
         validation: Show failure markers and conditional repair guidance for a STEP file.
+        config: Optional declarative ViewerConfig object (same schema as viewer).
+        open_browser: Whether to open/reuse a browser window (default True).
         cwd: Source project directory (or a subdirectory).
         build_dir: Optional artifact/history root, relative to the project root.
             Overrides agentcad.toml for this call only. Use returned artifact paths.
     """
     args = _experimental(["view", file], experimental_changes)
+    if file_b is not None:
+        args.append(file_b)
+    if overlay:
+        args.append("--overlay")
+    if measure:
+        args.append("--measure")
+    if spec_file is not None:
+        args.extend(["--spec", spec_file])
     if validation:
         args.append("--validation")
+    if config is not None:
+        args.extend(["--config-json", json.dumps(config)])
+    if not open_browser:
+        args.append("--no-open")
     return _invoke(_build_args(args, build_dir), cwd=cwd)
+
+
+@mcp.tool(annotations=_READ_ONLY)
+def review_list(
+    cwd: str,
+    status: Literal["draft", "open", "addressed", "resolved"] | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """List spatial review comments saved in the project's canonical live viewer.
+
+    Returns sent comments (open, addressed, resolved) by default; pass
+    status='draft' explicitly to inspect unsent browser drafts.
+    """
+    subargs = ["list"]
+    if status is not None:
+        subargs.extend(["--status", status])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool(annotations=_READ_ONLY)
+def review_show(
+    comment_id: str,
+    cwd: str,
+    build_dir: str | None = None,
+) -> dict:
+    """Show full details, anchor coordinates, provenance, and replies for one review comment."""
+    return _invoke(_review_args(["show", comment_id], build_dir), cwd=cwd)
+
+
+@mcp.tool(annotations=_WRITE)
+def review_comment(
+    message: str,
+    part_id: str,
+    cwd: str,
+    scope: Literal["current", "previous", "both"] = "current",
+    version: str = "current",
+    point_mm: str | list[float] | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Create a new agent-authored spatial review comment pinned to a named part.
+
+    point_mm optionally pins an exact CAD-space point in mm, either as a
+    [x, y, z] list of three finite numbers or a comma-separated "X,Y,Z" string.
+    """
+    subargs = [
+        "comment",
+        "--message",
+        message,
+        "--part",
+        part_id,
+        "--scope",
+        scope,
+        "--version",
+        version,
+    ]
+    if point_mm is not None:
+        if isinstance(point_mm, list):
+            if len(point_mm) != 3 or any(type(v) is bool or not isinstance(v, (int, float)) for v in point_mm):
+                return {
+                    "command": "review",
+                    "status": "error",
+                    "message": "point_mm must be a [x, y, z] list of 3 finite numbers or an 'X,Y,Z' string.",
+                    "_exit_code": 1,
+                }
+            point_str = ",".join(str(v) for v in point_mm)
+        else:
+            point_str = point_mm
+        subargs.append(f"--point-mm={point_str}")
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool(annotations=_WRITE)
+def review_reply(
+    comment_id: str,
+    message: str,
+    cwd: str,
+    version: str | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Reply to an existing review comment thread as the agent."""
+    subargs = ["reply", comment_id, "--message", message]
+    if version is not None:
+        subargs.extend(["--version", version])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool(annotations=_WRITE_IDEMPOTENT)
+def review_mark_addressed(
+    comment_id: str,
+    version: str,
+    cwd: str,
+    message: str | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Mark an open human review comment addressed by a saved version or retained revision ID."""
+    subargs = ["mark-addressed", comment_id, "--version", version]
+    if message is not None:
+        subargs.extend(["--message", message])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool(annotations=_WRITE_IDEMPOTENT)
+def review_resolve(
+    comment_id: str,
+    cwd: str,
+    message: str | None = None,
+    version: str | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Resolve an open or addressed review comment thread as the agent."""
+    subargs = ["resolve", comment_id]
+    if message is not None:
+        subargs.extend(["--message", message])
+    if version is not None:
+        subargs.extend(["--version", version])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
+
+
+@mcp.tool(annotations=_WRITE_IDEMPOTENT)
+def review_reopen(
+    comment_id: str,
+    cwd: str,
+    message: str | None = None,
+    build_dir: str | None = None,
+) -> dict:
+    """Reopen a resolved review comment thread as the agent."""
+    subargs = ["reopen", comment_id]
+    if message is not None:
+        subargs.extend(["--message", message])
+    return _invoke(_review_args(subargs, build_dir), cwd=cwd)
