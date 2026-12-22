@@ -978,8 +978,19 @@ function tellProject(type, extra = {}) {
     parent.postMessage({type, ...extra}, location.origin);
   }
 }
+let hostConnectionState = 'live';
+let reviewCommentLoadError = false;
 window.addEventListener('message', event => {
-  if (event.source !== parent || parent === window || event.origin !== location.origin || !viewerReady) return;
+  if (event.source !== parent || parent === window || event.origin !== location.origin) return;
+  if (event.data?.type === 'agentcad:connection') {
+    const prev = hostConnectionState;
+    hostConnectionState = event.data.state || 'live';
+    if (hostConnectionState === 'live' && prev !== 'live' && viewerReady && reviewEnabled) {
+      loadReviewComments({ onlyIfChanged: true });
+    }
+    return;
+  }
+  if (!viewerReady) return;
   if (event.data?.type === 'agentcad:capture') {
     const commentBusy = reviewBusy();
     tellProject('agentcad:state', {state:captureLiveState(), busy:exportBtn.disabled || commentBusy,
@@ -2861,6 +2872,10 @@ async function loadReviewComments({ onlyIfChanged=false }={}) {
   if (!reviewEnabled) return;
   try {
     const result = await reviewFetch('/comments');
+    if (reviewCommentLoadError) {
+      reviewCommentLoadError = false;
+      setCommentStatus('');
+    }
     if (onlyIfChanged && reviewBusy()) return;
     const fingerprint = JSON.stringify(result.comments || []);
     if (onlyIfChanged && fingerprint === reviewCommentsFingerprint) return;
@@ -2868,6 +2883,7 @@ async function loadReviewComments({ onlyIfChanged=false }={}) {
     reviewCommentsFingerprint = fingerprint;
     renderReviewComments();
   } catch (error) {
+    reviewCommentLoadError = true;
     setCommentStatus(error.message);
   }
 }
@@ -2927,6 +2943,7 @@ function setupReviewComments() {
   });
   loadReviewComments();
   window.setInterval(() => {
+    if (hostConnectionState !== 'live') return;
     if (reviewBusy()) return;
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
     loadReviewComments({ onlyIfChanged: true });

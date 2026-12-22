@@ -52,7 +52,7 @@ font:14px system-ui,sans-serif } header { height:46px; display:flex; gap:16px;
 align-items:center; padding:0 16px; border-bottom:1px solid #ccc; }
 #status { flex:1 } a { color:#365a74 } #frames { position:absolute; inset:46px 0 0 }
 iframe { position:absolute; width:100%; height:100%; border:0; background:#efefef }
-iframe.pending { opacity:0; pointer-events:none } .warning { color:#9a4916 }
+iframe.pending { opacity:0; pointer-events:none } .warning { color:#9a4916 } .static-mode { color:#52606d }
 button { font:inherit; cursor:pointer } [hidden] { display:none !important }
 body.experimental header { height:108px; flex-wrap:wrap; gap:6px 12px }
 body.experimental #status { flex-basis:100%; order:2; font-size:12px; overflow:auto; max-height:58px }
@@ -167,7 +167,15 @@ const status = document.querySelector('#status');
 const frames = document.querySelector('#frames');
 const snapshot = document.querySelector('#snapshot');
 const client = crypto.randomUUID();
-let current = null, pending = null, latestState = null, reconnecting = false;
+const OFFLINE_GRACE_FAILURES = 3;
+const OFFLINE_BACKOFF_MS = [1000, 1000, 2000, 5000, 15000];
+let current = null, pending = null, latestState = null;
+let connectionState = 'live'; // 'live' | 'offline' | 'archived'
+let archivedReason = '';
+let missingViewerReason = '';
+let consecutiveFailures = 0;
+let pollTimer = null;
+let pollInFlight = false;
 let restoreWarning = '';
 let lastAppliedConfigNonce = null;
 let lastAppliedResetNonce = undefined;
@@ -246,7 +254,100 @@ async function loadEvidence() {
     if (sequence === evidenceSequence) evidenceInFlight = null;
   }
 }
+function snapshotFilename(item) {
+  const raw = (item?.label || (item?.version ? 'v' + item.version : '') || item?.view_id || 'snapshot')
+    .toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return `agentcad-${raw || 'snapshot'}.html`;
+}
+function revokeSnapshotBlob(item) {
+  if (item?.snapshotBlobUrl) {
+    URL.revokeObjectURL(item.snapshotBlobUrl);
+    item.snapshotBlobUrl = null;
+  }
+}
+async function cacheSnapshotBlob(item) {
+  if (!item?.artifact || item.snapshotCaching || item.snapshotBlobUrl) return;
+  item.snapshotCaching = true;
+  try {
+    const resp = await fetch(item.artifact, {cache:'no-store', signal:AbortSignal.timeout(8000)});
+    if (!resp.ok) return;
+    const html = await resp.text();
+    if (current !== item && pending !== item) return;
+    revokeSnapshotBlob(item);
+    item.snapshotBlobUrl = URL.createObjectURL(new Blob([html], {type:'text/html; charset=utf-8'}));
+    if (current === item) syncSnapshotLink();
+  } catch (_) {}
+  finally {
+    item.snapshotCaching = false;
+  }
+}
+function syncSnapshotLink() {
+  if (!current?.artifact) {
+    snapshot.hidden = true;
+    return;
+  }
+  if (connectionState === 'live') {
+    snapshot.hidden = false;
+    snapshot.textContent = 'Version snapshot ↗';
+    snapshot.href = current.artifact;
+    snapshot.target = '_blank';
+    snapshot.rel = 'noopener';
+    snapshot.removeAttribute('download');
+    snapshot.title = 'Open standalone static snapshot in a new tab';
+    return;
+  }
+  if (current.snapshotBlobUrl) {
+    snapshot.hidden = false;
+    snapshot.textContent = 'Save snapshot (.html)';
+    snapshot.href = current.snapshotBlobUrl;
+    snapshot.removeAttribute('target');
+    snapshot.removeAttribute('rel');
+    snapshot.setAttribute('download', snapshotFilename(current));
+    snapshot.title = 'Download the loaded standalone HTML snapshot (works offline)';
+  } else {
+    snapshot.hidden = true;
+  }
+}
+function connectionStatusSuffix(liveSuffix) {
+  if (connectionState === 'offline') return current ? ' — Offline · Static view' : ' — Offline';
+  if (connectionState === 'archived') return current ? ' — Archived · Static view' : ' — Project unavailable';
+  return liveSuffix;
+}
+function applyConnectionMeta(isWarning) {
+  status.dataset.connectionState = connectionState;
+  status.classList.toggle('warning', Boolean(isWarning));
+  status.classList.toggle('static-mode', connectionState !== 'live' && !isWarning);
+  if (connectionState === 'offline') {
+    status.title = current
+      ? 'Live server is offline. The loaded 3D view remains interactive; run "agentcad viewer open" to resume live updates and comments.'
+      : 'Live server is offline. Run "agentcad viewer open" to start it.';
+  } else if (connectionState === 'archived') {
+    status.title = current
+      ? `${archivedReason || 'Project is no longer available'}. Live updates stopped; the loaded 3D view remains interactive and can be saved as a standalone HTML snapshot.`
+      : `${archivedReason || 'Project is no longer available'}. Live updates stopped.`;
+  } else {
+    status.removeAttribute('title');
+  }
+}
+function notifyFrameConnection(targetFrame = current) {
+  if (targetFrame?.element?.contentWindow) {
+    send(targetFrame, 'agentcad:connection', {state: connectionState});
+  }
+}
 function showStatus() {
+  if (missingViewerReason && connectionState === 'live') {
+    document.body.classList.remove('experimental');
+    pin.hidden = follow.hidden = accepted.hidden = evidenceToggle.hidden = true;
+    evidencePanel.hidden = true;
+    latestBuildLink.href = location.pathname;
+    latestBuildLink.hidden = false;
+    status.textContent = `${missingViewerReason} — Open Latest build to view the active project.`;
+    status.dataset.connectionState = 'live';
+    status.classList.add('warning');
+    status.classList.remove('static-mode');
+    status.title = 'This pinned version or view does not exist in the current project.';
+    return;
+  }
   if (latestState?.experimental_changes) {
     document.body.classList.add('experimental');
     const selected = latestState.selected, shown = current;
@@ -262,12 +363,12 @@ function showStatus() {
       + ` — ${older ? 'Showing older geometry' : 'Showing'} ${identity(shown)}`
       + ` — Accepted deliverable: ${identity(latestState.accepted)}`
       + (selected?.geometry_available === false ? ' — Candidate has no usable geometry; see diagnostics' : '')
-      + (reconnecting ? ' — Disconnected; reconnecting…' : target?.artifact !== shown?.artifact ? ' — Loading candidate…' : '')
+      + connectionStatusSuffix(target?.artifact !== shown?.artifact ? ' — Loading candidate…' : '')
       + (selected?.message ? ' — ' + selected.message : '') + restoreWarning;
     status.dataset.selectedRevision = selected?.revision_id || '';
     status.dataset.displayedRevision = shown?.revision_id || '';
     status.dataset.acceptedRevision = latestState.accepted?.revision_id || '';
-    status.classList.toggle('warning', Boolean(older) || reconnecting || ['Failed','Unavailable','Not accepted'].includes(selected?.status));
+    applyConnectionMeta(Boolean(older) || ['Failed','Unavailable','Not accepted'].includes(selected?.status));
     if (!evidencePanel.hidden) loadEvidence();
     return;
   }
@@ -275,21 +376,21 @@ function showStatus() {
   pin.hidden = follow.hidden = accepted.hidden = evidenceToggle.hidden = true;
   evidencePanel.hidden = true;
   if (pinnedView) {
-    latestBuildLink.hidden = !latestState?.latest_build;
+    latestBuildLink.hidden = !latestState?.latest_build || connectionState !== 'live';
     if (!latestBuildLink.hidden) latestBuildLink.href = location.pathname;
     const item = current || latestState?.pinned_view;
     const label = item ? `Viewing ${item.label || item.view_id}` : 'Loading view…';
-    status.textContent = label + (reconnecting ? ' — Disconnected; reconnecting…' : ' — Live comments enabled') + restoreWarning;
-    status.classList.toggle('warning', reconnecting || Boolean(restoreWarning));
+    status.textContent = label + connectionStatusSuffix(' — Live comments enabled') + restoreWarning;
+    applyConnectionMeta(Boolean(restoreWarning));
     return;
   }
   if (pinnedVersion) {
-    latestBuildLink.hidden = !latestState?.latest_build || latestState.latest_build.version === Number(pinnedVersion);
+    latestBuildLink.hidden = !latestState?.latest_build || latestState.latest_build.version === Number(pinnedVersion) || connectionState !== 'live';
     if (!latestBuildLink.hidden) latestBuildLink.href = location.pathname;
     const item = current || latestState?.pinned_version;
     const label = item ? `Showing v${item.version} · ${item.label}` : `Loading v${pinnedVersion}…`;
-    status.textContent = label + (reconnecting ? ' — Disconnected; reconnecting…' : ' — Pinned version') + restoreWarning;
-    status.classList.toggle('warning', reconnecting || Boolean(restoreWarning));
+    status.textContent = label + connectionStatusSuffix(' — Pinned version') + restoreWarning;
+    applyConnectionMeta(Boolean(restoreWarning));
     return;
   }
   latestBuildLink.hidden = true;
@@ -304,13 +405,13 @@ function showStatus() {
     not_promoted: 'not accepted; selection or evidence changed',
     staged: 'staged; checks passed',
   }[attempt?.status];
-  status.textContent = label + (reconnecting ? ' — Disconnected; reconnecting…'
-    : attempt?.status === 'preview_unavailable' ? ' — Latest build succeeded; preview unavailable'
+  const liveSuffix = attempt?.status === 'preview_unavailable' ? ' — Latest build succeeded; preview unavailable'
     : attempt?.status === 'accepted_without_viewer' ? ` — Accepted ${attempt.label}; showing previous model. Open the accepted STEP to review.`
     : checkStatus ? ` — Latest edit ${checkStatus} (${attempt.label || 'unlabeled'}); keeping last accepted model`
     : failed ? ` — Latest build failed (${attempt.label || 'unlabeled'}); keeping last good model`
-    : newer ? ' — Loading latest build…' : ' — Up to date') + restoreWarning;
-  status.classList.toggle('warning', reconnecting || Boolean(failed) || Boolean(restoreWarning));
+    : newer ? ' — Loading latest build…' : ' — Up to date';
+  status.textContent = label + connectionStatusSuffix(liveSuffix) + restoreWarning;
+  applyConnectionMeta(Boolean(failed) || Boolean(restoreWarning));
 }
 function send(frame, type, extra = {}) {
   frame.element.contentWindow.postMessage({type, ...extra}, location.origin);
@@ -318,6 +419,7 @@ function send(frame, type, extra = {}) {
 function discardPending(message) {
   if (!pending) return;
   clearTimeout(pending.timer);
+  revokeSnapshotBlob(pending);
   pending.element.remove(); pending = null;
   restoreWarning = message; showStatus();
 }
@@ -329,6 +431,7 @@ function load(latest) {
   item.timer = setTimeout(() => discardPending(' — Preview did not load; retrying'), 45000);
   element.src = latest.artifact + '?live=1';
   frames.appendChild(element);
+  cacheSnapshotBlob(item);
 }
 function maybeApplyViewerConfig() {
   if (!current || pending) return;
@@ -387,8 +490,13 @@ window.addEventListener('message', event => {
     current = pending; pending = null;
     clearTimeout(current.timer);
     current.element.classList.remove('pending');
-    if (old) old.element.remove();
-    snapshot.href = current.artifact; snapshot.hidden = false;
+    if (old) {
+      revokeSnapshotBlob(old);
+      old.element.remove();
+    }
+    syncSnapshotLink();
+    cacheSnapshotBlob(current);
+    notifyFrameConnection(current);
     if (current.viewer_config?.config_nonce) {
       lastAppliedConfigNonce = current.viewer_config.config_nonce;
     } else if (!latestState?.viewer_config) {
@@ -401,7 +509,27 @@ window.addEventListener('message', event => {
     discardPending(' — Preview did not load; keeping last good model');
   }
 });
-async function poll() {
+function schedulePoll(delayMs) {
+  if (connectionState === 'archived' || missingViewerReason) return;
+  if (pollTimer !== null) clearTimeout(pollTimer);
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    poll();
+  }, delayMs);
+}
+function triggerPollNow({ allowArchived = false } = {}) {
+  if ((connectionState === 'archived' && !allowArchived) || missingViewerReason || pollInFlight) return;
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  poll({ allowArchived });
+}
+async function poll({ allowArchived = false } = {}) {
+  if (pollInFlight || (connectionState === 'archived' && !allowArchived) || missingViewerReason) return;
+  pollInFlight = true;
+  let nextDelay = document.hidden ? 10000 : 1000;
+  const prevConnectionState = connectionState;
   try {
     const requestedPin = pinnedRevision;
     const requestedView = pinnedView;
@@ -411,21 +539,79 @@ async function poll() {
       + (!requestedView && requestedVersion ? '&version=' + encodeURIComponent(requestedVersion) : '')
       + (!requestedView && !requestedVersion && requestedPin ? '&revision=' + encodeURIComponent(requestedPin) : '');
     const response = await fetch(query, {cache:'no-store', signal:AbortSignal.timeout(4000)});
+    if (response.status === 403 || response.status === 404) {
+      const errBody = await response.json().catch(() => ({}));
+      if (response.status === 404 && errBody?.error === 'Unknown viewer') {
+        connectionState = 'live';
+        archivedReason = '';
+        consecutiveFailures = 0;
+        missingViewerReason = requestedVersion
+          ? `Version v${requestedVersion} was not found`
+          : (requestedView ? `View ${requestedView} was not found` : 'Requested viewer was not found');
+        showStatus();
+        syncSnapshotLink();
+        if (prevConnectionState !== connectionState) notifyFrameConnection();
+        return;
+      }
+      connectionState = 'archived';
+      archivedReason = errBody?.error || 'Project is no longer available';
+      missingViewerReason = '';
+      consecutiveFailures = 0;
+      try { navigator.sendBeacon('leave', JSON.stringify({client})); } catch (_) {}
+      showStatus();
+      syncSnapshotLink();
+      if (prevConnectionState !== connectionState) notifyFrameConnection();
+      return;
+    }
     if (!response.ok) throw new Error('unavailable');
     const result = await response.json();
-    if (requestedPin !== pinnedRevision || requestedView !== pinnedView || requestedVersion !== pinnedVersion) throw new Error('Selection changed; retrying');
-    latestState = result; reconnecting = false;
-    const latest = latestState.latest;
-    if (pending && latest && pending.artifact !== latest.artifact) discardPending('');
-    if (latest && latest.artifact !== current?.artifact && !pending) load(latest);
-    else if (pending?.ready && current) send(current, 'agentcad:capture');
-    else maybeApplyViewerConfig();
-  } catch (_) { reconnecting = true; }
+    if (requestedPin !== pinnedRevision || requestedView !== pinnedView || requestedVersion !== pinnedVersion) {
+      nextDelay = 0;
+    } else {
+      const wasOffline = connectionState !== 'live';
+      latestState = result;
+      connectionState = 'live';
+      archivedReason = '';
+      missingViewerReason = '';
+      consecutiveFailures = 0;
+      if (wasOffline && !feedbackPolicy) loadFeedbackPolicy();
+      const latest = latestState.latest;
+      if (pending && latest && pending.artifact !== latest.artifact) discardPending('');
+      if (latest && latest.artifact !== current?.artifact && !pending) load(latest);
+      else if (pending?.ready && current) send(current, 'agentcad:capture');
+      else maybeApplyViewerConfig();
+      if (current && !current.snapshotBlobUrl && !current.snapshotCaching) cacheSnapshotBlob(current);
+    }
+  } catch (_) {
+    if (document.hidden) {
+      nextDelay = 15000;
+    } else {
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= OFFLINE_GRACE_FAILURES) {
+        connectionState = 'offline';
+      }
+      const idx = Math.min(consecutiveFailures - 1, OFFLINE_BACKOFF_MS.length - 1);
+      nextDelay = OFFLINE_BACKOFF_MS[Math.max(0, idx)];
+    }
+  } finally {
+    pollInFlight = false;
+  }
   showStatus();
-  setTimeout(poll, document.hidden ? 10000 : 1000);
+  syncSnapshotLink();
+  if (prevConnectionState !== connectionState) notifyFrameConnection();
+  schedulePoll(nextDelay);
 }
 poll();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (connectionState === 'live') consecutiveFailures = 0;
+    triggerPollNow({ allowArchived: true });
+  }
+});
+window.addEventListener('online', () => triggerPollNow());
 window.addEventListener('pagehide', () => {
+  revokeSnapshotBlob(pending);
+  revokeSnapshotBlob(current);
   navigator.sendBeacon('leave', JSON.stringify({client}));
 });
 </script></body></html>'''
