@@ -80,6 +80,13 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def evict_project_clients(self, token):
+        with self.server.guard:
+            removed = self.server.clients.pop(token, None)
+            self.server.claims.pop(token, None)
+            if removed:
+                self.server.persist_clients()
+
     def do_GET(self):
         if not self.allowed():
             return
@@ -103,9 +110,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             record = live.read_json(live.project_record(token))
             if record and (Path(record["root"]).resolve() != Path(record["root"]) or not Path(record["root"]).is_dir()):
+                self.evict_project_clients(token)
                 self.reply(403, {"error": "Project path changed"})
                 return
             if record is None:
+                self.evict_project_clients(token)
                 self.reply(404, {"error": "Unknown project"})
             elif route == "":
                 self.reply(200, PAGE.encode(), "text/html; charset=utf-8")
