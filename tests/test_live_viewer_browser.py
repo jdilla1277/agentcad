@@ -113,7 +113,7 @@ def test_live_loop_twenty_builds_failure_import_and_restart(engine, runner, isol
             assert (page.locator("#snapshot").get_attribute("href") or "").startswith("blob:")
             live.ensure_service()
             page.wait_for_function("document.querySelector('#status').dataset.connectionState === 'live'")
-            assert page.locator("#snapshot").inner_text() == "Version snapshot ↗"
+            assert page.locator("#snapshot").inner_text() == "Static snapshot ↗"
             assert page.url == url
             assert live.open_project(isolated_dir, lambda _: pytest.fail('duplicate after restart'))["reused"]
 
@@ -237,7 +237,7 @@ def test_live_viewer_offline_grace_archived_stop_and_offline_snapshot(engine, ru
                     "() => document.querySelector('#status').dataset.connectionState === 'live'",
                     timeout=20000,
                 )
-                assert page.locator("#snapshot").inner_text() == "Version snapshot ↗"
+                assert page.locator("#snapshot").inner_text() == "Static snapshot ↗"
                 page.wait_for_function(
                     "() => { const f = document.querySelector('iframe:not(.pending)'); return f && f.contentDocument && f.contentDocument.querySelector('#comment-status').textContent === ''; }",
                     timeout=10000,
@@ -297,6 +297,126 @@ def test_live_viewer_offline_grace_archived_stop_and_offline_snapshot(engine, ru
                 assert rebuilt.exit_code == 0, rebuilt.output
                 rebuilt_data = json.loads(rebuilt.stdout)
                 assert rebuilt_data["project_viewer"]["reused"] is False
+                assert not errors, errors
+            finally:
+                browser.close()
+    finally:
+        live.stop_service()
+
+
+@pytest.mark.browser
+@pytest.mark.timeout(180)
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_live_viewer_version_switcher_navigation_and_offline_guard(engine, runner, isolated_dir, monkeypatch):
+    if os.environ.get("AGENTCAD_BROWSER_SMOKE") != "1":
+        pytest.skip("set AGENTCAD_BROWSER_SMOKE=1")
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setenv("AGENTCAD_VIEWER_HOME", str(isolated_dir / "runtime"))
+    monkeypatch.setattr("webbrowser.open", lambda _url: True)
+    project_dir = isolated_dir / "proj"
+    project_dir.mkdir()
+    monkeypatch.chdir(project_dir)
+
+    assert runner.invoke(cli, ["init", "--name", "version-switcher", "--no-agent-setup"]).exit_code == 0
+    script = project_dir / "part.py"
+    script.write_text(SCRIPT)
+    v1 = runner.invoke(cli, ["run", str(script), "--label", "v1-hollow", "--no-preview", "--no-diff", "--no-daemon"])
+    assert v1.exit_code == 0, v1.output
+    url = json.loads(v1.stdout)["project_viewer"]["url"]
+
+    errors = []
+    try:
+        with sync_playwright() as playwright:
+            browser = getattr(playwright, engine).launch(headless=True)
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                page.goto(url)
+                page.wait_for_function(
+                    "() => document.querySelector('#status').textContent.includes('Showing v1 · v1-hollow')",
+                    timeout=45000,
+                )
+                switcher = page.locator("#version-switcher")
+                # Hidden when only one recorded version exists.
+                assert not switcher.is_visible()
+                assert page.locator("#snapshot").inner_text() == "Static snapshot ↗"
+                assert "standalone static HTML snapshot" in (page.locator("#snapshot").get_attribute("title") or "")
+
+                # Build v2: switcher appears with Latest + newest-first version list.
+                script.write_text(SCRIPT.replace("radius=3", "radius=5"))
+                v2 = runner.invoke(cli, ["run", str(script), "--label", "v2-seated-knob", "--no-preview", "--no-diff", "--no-daemon"])
+                assert v2.exit_code == 0, v2.output
+                page.wait_for_function(
+                    "() => document.querySelector('#status').textContent.includes('Showing v2 · v2-seated-knob')",
+                    timeout=45000,
+                )
+                assert switcher.is_visible()
+                assert switcher.is_enabled()
+                assert switcher.input_value() == "latest"
+                option_texts = switcher.locator("option").all_inner_texts()
+                assert option_texts == [
+                    "Latest (v2 · v2-seated-knob)",
+                    "v2 · v2-seated-knob",
+                    "v1 · v1-hollow",
+                ]
+
+                # Switch from Latest -> v1 (?version=1) inside the live viewer shell.
+                switcher.select_option("1")
+                page.wait_for_function(
+                    "() => location.search === '?version=1' && document.querySelector('#status').textContent.includes('Showing v1 · v1-hollow')",
+                    timeout=45000,
+                )
+                assert "Pinned version" in page.locator("#status").inner_text()
+                assert switcher.is_visible()
+                assert switcher.is_enabled()
+                assert switcher.input_value() == "1"
+                assert page.locator("#latest-build").is_visible()
+                frame = page.locator("iframe:not(.pending)").element_handle().content_frame()
+                assert frame.evaluate("window.agentcadViewer.debugState().ready")
+
+                # Offline static mode disables version navigation and preserves Save snapshot (.html).
+                live.stop_service()
+                page.wait_for_function(
+                    "() => document.querySelector('#status').dataset.connectionState === 'offline'",
+                    timeout=15000,
+                )
+                assert switcher.is_disabled()
+                assert "offline" in (switcher.get_attribute("title") or "").lower()
+                assert page.locator("#snapshot").inner_text() == "Save snapshot (.html)"
+
+                # Reconnecting re-enables version switching and restores Static snapshot link.
+                live.ensure_service()
+                page.wait_for_function(
+                    "() => document.querySelector('#status').dataset.connectionState === 'live'",
+                    timeout=20000,
+                )
+                assert switcher.is_enabled()
+                assert page.locator("#snapshot").inner_text() == "Static snapshot ↗"
+
+                # Switch back from v1 -> Latest (unpinned live URL).
+                switcher.select_option("latest")
+                page.wait_for_function(
+                    "() => location.search === '' && document.querySelector('#status').textContent.includes('Showing v2 · v2-seated-knob')",
+                    timeout=45000,
+                )
+                assert page.url == url
+                assert switcher.input_value() == "latest"
+                assert not page.locator("#latest-build").is_visible()
+
+                # Active ad-hoc view (diff --visual) shows View: ... and still lets user jump to v1.
+                diff_res = runner.invoke(cli, ["diff", "1", "2", "--visual", "--no-daemon"])
+                assert diff_res.exit_code == 0, diff_res.output
+                page.wait_for_function(
+                    "() => document.querySelector('#version-switcher').value === 'active-view'",
+                    timeout=45000,
+                )
+                assert switcher.locator("option").first.inner_text().startswith("View: ")
+                switcher.select_option("1")
+                page.wait_for_function(
+                    "() => location.search === '?version=1' && document.querySelector('#status').textContent.includes('Showing v1 · v1-hollow')",
+                    timeout=45000,
+                )
                 assert not errors, errors
             finally:
                 browser.close()

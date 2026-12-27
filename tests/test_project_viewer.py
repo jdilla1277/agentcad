@@ -16,14 +16,14 @@ import pytest
 from agentcad import project_viewer as live
 
 
-def version(root, number, *, ready=True):
+def version(root, number, *, ready=True, label="part"):
     root.mkdir(exist_ok=True)
-    path = root / f"v{number}_part"
+    path = root / f"v{number}_{label}"
     path.mkdir()
     (path / "viewer.html").write_text(f"<html>Version {number}</html>")
     (path / "output.glb").write_bytes(b"glTF")
     (path / "meta.json").write_text(json.dumps({
-        "status": "success", "version": number, "label": "part",
+        "status": "success", "version": number, "label": label,
         "core": {"status": "success"},
         "artifacts": {"viewer": {"status": "success" if ready else "pending"}},
     }))
@@ -329,3 +329,56 @@ def test_new_cli_stops_running_protocol_three_viewer_and_reopens(service, tmp_pa
         if child.poll() is None:
             child.kill()
         child.wait(timeout=5)
+
+
+def test_state_exposes_ordered_versions_and_active_flag(service, tmp_path):
+    root = tmp_path / "model"
+    live.publish(root, version(root, 1, label="v1-hollow"), started_ns=10)
+    live.publish(root, version(root, 10, label="v10-final"), started_ns=30)
+    live.publish(root, version(root, 2, label="v2-seated-knob"), started_ns=20)
+    # Simulate a legacy version entry without a version_labels mapping.
+    token = live.project_token(root)
+    record_path = live.project_record(token)
+    record = live.read_json(record_path)
+    record["version_labels"].pop("2", None)
+    live.atomic_write_json(record_path, record)
+
+    url = live.open_project(root, lambda _: True)["url"]
+
+    # Unpinned /state returns newest-first numerical ordering with latest active.
+    unpinned = json.loads(read(url + "state"))
+    assert unpinned["versions"] == [
+        {"version": 10, "label": "v10-final", "active": True},
+        {"version": 2, "label": "v2", "active": False},
+        {"version": 1, "label": "v1-hollow", "active": False},
+    ]
+
+    # Pinned ?version=1 marks only v1 active while keeping newest-first order.
+    pinned_v1 = json.loads(read(url + "state?version=1"))
+    assert pinned_v1["pinned_version"]["version"] == 1
+    assert pinned_v1["versions"] == [
+        {"version": 10, "label": "v10-final", "active": False},
+        {"version": 2, "label": "v2", "active": False},
+        {"version": 1, "label": "v1-hollow", "active": True},
+    ]
+
+    # Pinned ?view=<id> and active ad-hoc view keep versions ordered with none active.
+    view_html = root / "adhoc.html"
+    view_html.write_text("<html>Adhoc view</html>")
+    view_item = live.publish_view(root, view_html, label="custom-view", activate=False)
+    pinned_view = json.loads(read(url + f"state?view={view_item['view_id']}"))
+    assert pinned_view["versions"] == [
+        {"version": 10, "label": "v10-final", "active": False},
+        {"version": 2, "label": "v2", "active": False},
+        {"version": 1, "label": "v1-hollow", "active": False},
+    ]
+
+    live.publish_view(root, view_html, label="custom-view", view_id=view_item["view_id"], activate=True)
+    active_view = json.loads(read(url + "state"))
+    assert active_view["latest"]["view_id"] == view_item["view_id"]
+    assert active_view["versions"] == [
+        {"version": 10, "label": "v10-final", "active": False},
+        {"version": 2, "label": "v2", "active": False},
+        {"version": 1, "label": "v1-hollow", "active": False},
+    ]
+    assert live.service_status()["cad_loaded"] is False
