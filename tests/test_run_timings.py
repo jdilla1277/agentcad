@@ -6,9 +6,20 @@ script check reported under the name ``validation_ms``. These tests pin the
 split and the heartbeat elapsed suffix.
 """
 
-import json
-from pathlib import Path
+# collect-on-default-profile
 
+from importlib.util import find_spec
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+import pytest
+
+from agentcad import daemon
 from agentcad.cli import cli
 
 
@@ -57,6 +68,75 @@ def test_heartbeats_carry_elapsed_seconds(runner, isolated_dir):
     assert any("writing STEP" in l for l in lines)
     assert any("validating the written STEP" in l for l in lines)
     assert all(l.rstrip().endswith("s)") and "(+" in l for l in lines), lines
+
+
+@pytest.mark.skipif(not daemon.daemon_supported(), reason="requires a POSIX daemon")
+@pytest.mark.parametrize(
+    ("runtime", "source"),
+    [
+        ("build123d", "show_object(Box(10, 20, 5) - Cylinder(2, 5))"),
+        pytest.param(
+            "cadquery",
+            'base = cq.Workplane("XY").box(10, 20, 5)\n'
+            'hole = cq.Workplane("XY").cylinder(8, 2)\n'
+            'show_object(base.cut(hole))',
+            marks=pytest.mark.skipif(find_spec("cadquery") is None, reason="requires CadQuery"),
+        ),
+    ],
+)
+def test_run_distinguishes_cold_start_from_a_warm_daemon(tmp_path, runtime, source):
+    # The implicit APIs let us exercise the auto-spawn path even when the
+    # user's script has no import for the static validator to resolve.
+    (tmp_path / "part.py").write_text('print("building part")\n' + source + "\n")
+    env = {**os.environ, "PYTHONPATH": str(Path(daemon.__file__).resolve().parents[1])}
+    env.pop("AGENTCAD_DAEMON", None)
+
+    def invoke(*args):
+        result = subprocess.run(
+            [sys.executable, "-m", "agentcad", *args], cwd=tmp_path, env=env,
+            capture_output=True, text=True, timeout=60,
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        return json.loads(result.stdout)
+
+    def run(label, *args):
+        payload = invoke("run", "part.py", "--label", label, "--no-preview",
+                         "--no-diff", "--no-view", *args)
+        assert payload["status"] == "success"
+        assert payload["runtime"] == runtime
+        assert "building part" in payload["script_output"]
+        assert payload["timings"]["script_exec_ms"] >= 0
+        assert payload["phase_timings"] == payload["timings"]
+        return payload
+
+    with tempfile.TemporaryDirectory(prefix="ac66-", dir="/tmp") as directory:
+        socket_path = str(Path(directory) / "daemon.sock")
+        pid_path = str(Path(directory) / "daemon.pid")
+        env.update(AGENTCAD_SOCKET_PATH=socket_path, AGENTCAD_PID_PATH=pid_path)
+        invoke("init", "--runtime", runtime)
+        try:
+            first = run("first")
+            assert first.get("via") is None
+            assert first["cold_start"] is True
+
+            deadline = time.monotonic() + 10
+            while not daemon.daemon_status(socket_path, pid_path).get("running"):
+                assert time.monotonic() < deadline, "automatic daemon did not become ready"
+                time.sleep(0.05)
+
+            warm = run("warm")
+            assert warm["via"] == "daemon"
+            assert warm["cold_start"] is False
+
+            standalone = run("standalone", "--no-daemon")
+            assert standalone.get("via") is None
+            assert standalone["cold_start"] is True
+
+            dry = run("dry", "--no-daemon", "--dry-run")
+            assert dry.get("via") is None
+            assert dry["cold_start"] is True
+        finally:
+            daemon.stop_daemon(socket_path, pid_path)
 
 
 def test_delivered_validation_timings_survive_a_parse_failure(tmp_path):
