@@ -1,0 +1,26 @@
+{
+  "expect_solids": 1,
+  "features": [
+    {
+      "name": "locating_bores",
+      "type": "positioned_cylinders",
+      "axis": "z",
+      "diameter_mm": 5,
+      "diameter_tolerance_mm": 0.05,
+      "positions_mm": [[-20, 0], [20, 0]],
+      "position_tolerance_mm": 0.05
+    },
+    {
+      "name": "clipped_corner",
+      "type": "keepout",
+      "box_mm": [-31, 10, 1, -30, 11, 5],
+      "max_volume_mm3": 0
+    },
+    {
+      "name": "opposite_corner",
+      "type": "material",
+      "box_mm": [30, 10, 1, 31, 11, 5],
+      "min_volume_mm3": 3.99
+    }
+  ]
+}
