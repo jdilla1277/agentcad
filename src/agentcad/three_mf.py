@@ -31,7 +31,10 @@ def write_model(output_path, meshes):
                 coordinates.setdefault(tuple(round(coord, 9) for coord in point), len(coordinates))
                 for point in vertices
             ]
-            triangles.extend((indices[a], indices[b], indices[c]) for a, b, c in face_triangles)
+            for a, b, c in face_triangles:
+                ia, ib, ic = indices[a], indices[b], indices[c]
+                if ia != ib and ib != ic and ia != ic:
+                    triangles.append((ia, ib, ic))
         if not triangles:
             continue
 

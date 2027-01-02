@@ -36,7 +36,7 @@ def independent_meshes(path):
     return results
 
 
-@pytest.mark.parametrize("fmt", ["stl", "glb", "obj"])
+@pytest.mark.parametrize("fmt", ["stl", "glb", "obj", "3mf"])
 @pytest.mark.parametrize("case,valid", [("closed_box", True), ("open_shell", False)])
 def test_export_reports_source_and_written_mesh(runner, isolated_dir, fmt, case, valid):
     import shutil
@@ -217,14 +217,14 @@ def test_run_exports_persist_checked_meshes_and_step_comparison(runner, isolated
         pytest.importorskip('cadquery')
     assert runner.invoke(cli, ['init', '--runtime', runtime]).exit_code == 0
     (isolated_dir / 'part.py').write_text(source)
-    result = runner.invoke(cli, ['run', 'part.py', '--label', 'bracket', '--export', 'stl,glb,obj',
+    result = runner.invoke(cli, ['run', 'part.py', '--label', 'bracket', '--export', 'stl,glb,obj,3mf',
                                  '--no-preview', '--no-view', '--no-diff', '--no-daemon'])
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     comparison = data['validation']['step_round_trip']
     assert comparison['matches'] is True, comparison
     assert comparison['before']['solid_count'] == comparison['after']['solid_count'] == 2
-    assert set(data['mesh_validation']) == {'stl', 'glb', 'obj'}
+    assert set(data['mesh_validation']) == {'stl', 'glb', 'obj', '3mf'}
     assert all(m['is_valid'] is True for m in data['mesh_validation'].values()), data['mesh_validation']
     meta = json.loads((isolated_dir / 'v1_bracket' / 'meta.json').read_text())
     assert meta['mesh_validation'] == data['mesh_validation']
@@ -263,11 +263,12 @@ def test_source_cad_pass_does_not_certify_identity_losing_meshes(runner, isolate
     import shutil
     source = isolated_dir / 'touch.step'
     shutil.copyfile(FIXTURES / f'{case}.step', source)
-    result = runner.invoke(cli, ['export', str(source), '--format', 'stl,glb,obj', '--no-daemon'])
+    result = runner.invoke(cli, ['export', str(source), '--format', 'stl,glb,obj,3mf', '--no-daemon'])
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     assert data['is_valid'] is True
     assert data['mesh_validation']['glb']['is_valid'] is True
+    assert data['mesh_validation']['3mf']['is_valid'] is True
     assert data['mesh_validation']['obj']['is_valid'] is False
     assert data['mesh_validation']['stl']['is_valid'] is False
     assert len(data['warnings']) == 2
