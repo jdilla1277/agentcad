@@ -50,12 +50,14 @@ PAGE = (r'''<!doctype html>
 * { box-sizing:border-box } body { margin:0; background:#efefef; color:#222;
 font:14px system-ui,sans-serif } header { height:46px; display:flex; gap:16px;
 align-items:center; padding:0 16px; border-bottom:1px solid #ccc; }
-#status { flex:1 } a { color:#365a74 } #frames { position:absolute; inset:46px 0 0 }
+#status { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } a { color:#365a74 } #frames { position:absolute; inset:46px 0 0 }
 iframe { position:absolute; width:100%; height:100%; border:0; background:#efefef }
 iframe.pending { opacity:0; pointer-events:none } .warning { color:#9a4916 } .static-mode { color:#52606d }
 button { font:inherit; cursor:pointer } [hidden] { display:none !important }
+#version-switcher { font:inherit; max-width:260px; padding:2px 6px; border:1px solid #bbb; border-radius:4px; background:#fff; color:#222; cursor:pointer }
+#version-switcher:disabled { opacity:0.6; cursor:default }
 body.experimental header { height:108px; flex-wrap:wrap; gap:6px 12px }
-body.experimental #status { flex-basis:100%; order:2; font-size:12px; overflow:auto; max-height:58px }
+body.experimental #status { flex-basis:100%; order:2; font-size:12px; overflow:auto; max-height:58px; white-space:normal; text-overflow:clip }
 body.experimental #frames { top:108px }
 #evidence-panel { position:absolute; top:108px; right:0; z-index:5; width:min(480px,100%);
  max-height:calc(100vh - 108px); overflow:auto; background:#fff; border:1px solid #bbb; padding:16px }
@@ -66,10 +68,10 @@ body.experimental #frames { top:108px }
 #feedback-payload { width:100%; height:220px; font:12px monospace; white-space:pre; overflow:auto }
 #feedback-panel p { overflow-wrap:anywhere }
 </style></head><body>
-<header><button id="feedback-toggle">Feedback sharing: loading…</button><strong>AgentCAD · Live</strong><span id="status" role="status">Connecting…</span>
+<header><button id="feedback-toggle">Feedback sharing: loading…</button><strong>AgentCAD · Live</strong><select id="version-switcher" aria-label="Switch version" hidden></select><span id="status" role="status">Connecting…</span>
 <button id="pin" hidden>Pin this revision</button><button id="follow" hidden>Follow working</button>
-<a id="accepted" hidden>Review accepted</a><a id="latest-build" hidden>Latest build</a><button id="evidence-toggle" hidden>Checks and diagnostics</button>
-<a id="snapshot" target="_blank" rel="noopener" hidden>Version snapshot ↗</a></header>
+<a id="accepted" hidden>Review accepted</a><a id="latest-build" title="Return to the latest build and follow new runs" hidden>Latest build</a><button id="evidence-toggle" hidden>Checks and diagnostics</button>
+<a id="snapshot" target="_blank" rel="noopener" title="Open standalone static HTML snapshot in a new tab" hidden>Static snapshot ↗</a></header>
 <main id="frames"></main>
 <aside id="feedback-panel" aria-label="Feedback sharing" hidden>
 <button id="feedback-close">Close</button><h2>Feedback sharing</h2>
@@ -166,6 +168,8 @@ loadFeedbackPolicy();
 const status = document.querySelector('#status');
 const frames = document.querySelector('#frames');
 const snapshot = document.querySelector('#snapshot');
+const versionSwitcher = document.querySelector('#version-switcher');
+let versionSwitcherKey = '';
 const client = crypto.randomUUID();
 const OFFLINE_GRACE_FAILURES = 3;
 const OFFLINE_BACKOFF_MS = [1000, 1000, 2000, 5000, 15000];
@@ -288,12 +292,12 @@ function syncSnapshotLink() {
   }
   if (connectionState === 'live') {
     snapshot.hidden = false;
-    snapshot.textContent = 'Version snapshot ↗';
+    snapshot.textContent = 'Static snapshot ↗';
     snapshot.href = current.artifact;
     snapshot.target = '_blank';
     snapshot.rel = 'noopener';
     snapshot.removeAttribute('download');
-    snapshot.title = 'Open standalone static snapshot in a new tab';
+    snapshot.title = 'Open standalone static HTML snapshot in a new tab';
     return;
   }
   if (current.snapshotBlobUrl) {
@@ -326,7 +330,7 @@ function applyConnectionMeta(isWarning) {
       ? `${archivedReason || 'Project is no longer available'}. Live updates stopped; the loaded 3D view remains interactive and can be saved as a standalone HTML snapshot.`
       : `${archivedReason || 'Project is no longer available'}. Live updates stopped.`;
   } else {
-    status.removeAttribute('title');
+    status.title = status.textContent || '';
   }
 }
 function notifyFrameConnection(targetFrame = current) {
@@ -334,7 +338,91 @@ function notifyFrameConnection(targetFrame = current) {
     send(targetFrame, 'agentcad:connection', {state: connectionState});
   }
 }
+function formatVersionLabel(item) {
+  const tag = 'v' + item.version;
+  return item.label && item.label !== tag ? `${tag} · ${item.label}` : tag;
+}
+function syncVersionSwitcher() {
+  const versions = Array.isArray(latestState?.versions) ? latestState.versions : [];
+  const show = Boolean(
+    !missingViewerReason
+    && !latestState?.experimental_changes
+    && versions.length > 1
+  );
+  versionSwitcher.hidden = !show;
+  if (!show) return;
+  const latestBuild = latestState?.latest_build;
+  const latestOptionLabel = latestBuild ? `Latest (${formatVersionLabel(latestBuild)})` : 'Latest';
+  const options = [];
+  let selectedValue = 'latest';
+  if (pinnedView) {
+    const viewItem = current || latestState?.pinned_view;
+    options.push({value: 'view', label: `View: ${viewItem?.label || viewItem?.view_id || pinnedView}`});
+    options.push({value: 'latest', label: latestOptionLabel});
+    selectedValue = 'view';
+  } else if (pinnedVersion) {
+    options.push({value: 'latest', label: latestOptionLabel});
+    selectedValue = String(pinnedVersion);
+  } else if (latestState?.latest?.view_id) {
+    const viewItem = current || latestState.latest;
+    options.push({value: 'active-view', label: `View: ${viewItem?.label || viewItem?.view_id}`});
+    selectedValue = 'active-view';
+  } else {
+    options.push({value: 'latest', label: latestOptionLabel});
+    selectedValue = 'latest';
+  }
+  const key = JSON.stringify({options, versions, selectedValue});
+  if (key !== versionSwitcherKey) {
+    versionSwitcher.textContent = '';
+    for (const opt of options) {
+      const el = document.createElement('option');
+      el.value = opt.value;
+      el.textContent = opt.label;
+      versionSwitcher.appendChild(el);
+    }
+    const group = document.createElement('optgroup');
+    group.label = 'Pin version';
+    for (const entry of versions) {
+      const el = document.createElement('option');
+      el.value = String(entry.version);
+      el.textContent = formatVersionLabel(entry);
+      group.appendChild(el);
+    }
+    versionSwitcher.appendChild(group);
+    versionSwitcher.value = selectedValue;
+    versionSwitcherKey = key;
+  }
+  const offline = connectionState !== 'live';
+  versionSwitcher.disabled = offline;
+  versionSwitcher.title = offline
+    ? (connectionState === 'archived'
+        ? 'Version switching is unavailable; project is archived'
+        : 'Version switching is unavailable while offline')
+    : 'Switch between Latest and recorded versions';
+}
+versionSwitcher.onchange = () => {
+  if (connectionState !== 'live') {
+    syncVersionSwitcher();
+    return;
+  }
+  const choice = versionSwitcher.value;
+  if (choice === 'view' || choice === 'active-view') return;
+  const url = new URL(location.href);
+  url.searchParams.delete('view');
+  url.searchParams.delete('revision');
+  if (choice === 'latest') {
+    url.searchParams.delete('version');
+  } else if (/^\d+$/.test(choice)) {
+    url.searchParams.set('version', choice);
+  } else {
+    return;
+  }
+  if (url.toString() !== location.href) {
+    location.assign(url.toString());
+  }
+};
 function showStatus() {
+  syncVersionSwitcher();
   if (missingViewerReason && connectionState === 'live') {
     document.body.classList.remove('experimental');
     pin.hidden = follow.hidden = accepted.hidden = evidenceToggle.hidden = true;

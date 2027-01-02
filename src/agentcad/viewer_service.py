@@ -20,6 +20,31 @@ from agentcad import reviews
 from agentcad.project import ProjectError
 
 
+def _version_label(record: dict, version_key: str, version_num: int) -> str:
+    label = (record.get("version_labels") or {}).get(version_key)
+    if not label and (record.get("latest") or {}).get("version") == version_num:
+        label = record["latest"].get("label")
+    return label or f"v{version_num}"
+
+
+def _ordered_versions(record: dict, *, active_version: int | None = None) -> list[dict]:
+    """Return recorded build versions ordered newest-first for the live header."""
+    raw_versions = record.get("versions") or {}
+    parsed: list[tuple[int, str]] = []
+    for key in raw_versions:
+        if isinstance(key, str) and key.isdigit():
+            parsed.append((int(key), key))
+    parsed.sort(key=lambda item: item[0], reverse=True)
+    return [
+        {
+            "version": num,
+            "label": _version_label(record, key, num),
+            "active": active_version == num,
+        }
+        for num, key in parsed
+    ]
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -164,6 +189,7 @@ class Handler(BaseHTTPRequestHandler):
                         "viewer_config": view_item.get("viewer_config"),
                         "latest_build": record.get("latest"),
                         "attempt": record.get("attempt"),
+                        "versions": _ordered_versions(record, active_version=None),
                     })
                     return
                 if version_param is not None:
@@ -173,12 +199,10 @@ class Handler(BaseHTTPRequestHandler):
                     if version_param not in (record.get("versions") or {}):
                         self.reply(404, {"error": "Unknown viewer"})
                         return
-                    label = (record.get("version_labels") or {}).get(version_param)
-                    if not label and (record.get("latest") or {}).get("version") == int(version_param):
-                        label = record["latest"].get("label")
+                    version_num = int(version_param)
                     version_item = {
-                        "version": int(version_param),
-                        "label": label or f"v{version_param}",
+                        "version": version_num,
+                        "label": _version_label(record, version_param, version_num),
                         "artifact": f"artifacts/{version_param}/viewer.html",
                     }
                     self.reply(200, {
@@ -186,6 +210,7 @@ class Handler(BaseHTTPRequestHandler):
                         "pinned_version": version_item,
                         "latest_build": record.get("latest"),
                         "attempt": record.get("attempt"),
+                        "versions": _ordered_versions(record, active_version=version_num),
                     })
                     return
                 latest_item = record.get("active") or record.get("latest") or record.get("last_view")
@@ -204,6 +229,16 @@ class Handler(BaseHTTPRequestHandler):
                     result.update(state(record["root"], record, revision))
                     if revision is not None:
                         result["viewer_config"] = (record.get("revision_viewer_configs") or {}).get(revision)
+                shown = result.get("latest")
+                active_version = (
+                    shown.get("version")
+                    if isinstance(shown, dict)
+                    and not shown.get("view_id")
+                    and not shown.get("revision_id")
+                    and isinstance(shown.get("version"), int)
+                    else None
+                )
+                result["versions"] = _ordered_versions(record, active_version=active_version)
                 self.reply(200, result)
             elif record.get("working_snapshots") and re.fullmatch(r"evidence/r_[a-f0-9]{32}\.json", route):
                 from agentcad.working_viewer import evidence
