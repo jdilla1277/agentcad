@@ -198,33 +198,10 @@ def export_obj(shape, output_path, linear_deflection=0.1):
     triangles = []
     v_offset = 0
 
-    explorer = TopExp_Explorer(shape, TopAbs_FACE)
-    while explorer.More():
-        face = TopoDS.Face_s(explorer.Current())
-        location = TopLoc_Location()
-        triangulation = BRep_Tool.Triangulation_s(face, location)
-        if triangulation is None:
-            explorer.Next()
-            continue
-
-        trsf = location.Transformation()
-        nb_nodes = triangulation.NbNodes()
-        nb_tris = triangulation.NbTriangles()
-
-        # Extract vertices
-        for i in range(1, nb_nodes + 1):
-            node = triangulation.Node(i).Transformed(trsf)
-            vertices.append((node.X(), node.Y(), node.Z()))
-
-        # Extract triangles and compute per-face normals
-        for i in range(1, nb_tris + 1):
-            tri = triangulation.Triangle(i)
-            n1, n2, n3 = tri.Get()
-            if face.Orientation() == TopAbs_REVERSED:
-                n2, n3 = n3, n2
-            i1 = n1 + v_offset
-            i2 = n2 + v_offset
-            i3 = n3 + v_offset
+    for face_vertices, face_triangles in _face_meshes(TopExp_Explorer(shape, TopAbs_FACE)):
+        vertices.extend(face_vertices)
+        for a, b, c in face_triangles:
+            i1, i2, i3 = a + v_offset + 1, b + v_offset + 1, c + v_offset + 1
             triangles.append((i1, i2, i3))
 
             # Compute face normal from vertices
@@ -237,8 +214,7 @@ def export_obj(shape, output_path, linear_deflection=0.1):
             )
             face_normals.append(normal)
 
-        v_offset += nb_nodes
-        explorer.Next()
+        v_offset += len(face_vertices)
 
     with open(output_path, "w") as f:
         f.write("# agentcad OBJ export\n")
@@ -249,3 +225,46 @@ def export_obj(shape, output_path, linear_deflection=0.1):
         for idx, tri in enumerate(triangles):
             ni = idx + 1  # 1-based normal index
             f.write(f"f {tri[0]}//{ni} {tri[1]}//{ni} {tri[2]}//{ni}\n")
+
+
+def _face_meshes(explorer):
+    """Yield placed vertices and outward-wound, zero-based triangles per face."""
+    while explorer.More():
+        face = TopoDS.Face_s(explorer.Current())
+        explorer.Next()
+        location = TopLoc_Location()
+        triangulation = BRep_Tool.Triangulation_s(face, location)
+        if triangulation is None:
+            continue
+
+        transform = location.Transformation()
+        vertices = []
+        for i in range(1, triangulation.NbNodes() + 1):
+            node = triangulation.Node(i).Transformed(transform)
+            vertices.append((node.X(), node.Y(), node.Z()))
+
+        triangles = []
+        reversed_face = face.Orientation() == TopAbs_REVERSED
+        for i in range(1, triangulation.NbTriangles() + 1):
+            a, b, c = triangulation.Triangle(i).Get()
+            if reversed_face:
+                b, c = c, b
+            triangles.append((a - 1, b - 1, c - 1))
+        yield vertices, triangles
+
+
+def export_3mf(shape, output_path, linear_deflection=0.1):
+    """Export a millimeter, Z-up 3MF model with separate objects for solids."""
+    from agentcad.three_mf import write_model
+
+    BRepMesh_IncrementalMesh(shape, linear_deflection)
+
+    def meshes():
+        solids = TopExp_Explorer(shape, TopAbs_SOLID)
+        while solids.More():
+            yield _face_meshes(TopExp_Explorer(solids.Current(), TopAbs_FACE))
+            solids.Next()
+        # Include loose faces so the validation can report their open edges.
+        yield _face_meshes(TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID))
+
+    write_model(output_path, meshes())

@@ -810,7 +810,8 @@ def run(
         build_dir: Optional artifact/history root, relative to the project root.
             Overrides agentcad.toml for this call only. Initialize this root first.
         render: Comma-separated views to render (front,right,top,iso,all).
-        export: Comma-separated mesh formats (stl, glb, obj).
+        export: Comma-separated mesh formats (stl, glb, obj, 3mf). 3MF here
+            contains geometry. Use export with bambu_presets for a Bambu project.
         preview: Render a quick 256x256 iso preview. Default True — pass False to suppress.
         params: Parameter overrides as key=value,key=value.
         dry_run: Compute metrics without creating a version.
@@ -1019,21 +1020,36 @@ def render(
 
 
 @mcp.tool(annotations=_WRITE_IDEMPOTENT)
-def export(step_file: str, formats: str, cwd: str, build_dir: str | None = None) -> dict:
-    """Export a STEP file to mesh formats (stl, glb, obj).
+def export(
+    step_file: str, formats: str, cwd: str, build_dir: str | None = None,
+    bambu_presets: str | None = None, bambu_studio: str | None = None,
+) -> dict:
+    """Export a STEP file to mesh formats (stl, glb, obj, 3mf).
 
     Returns source CAD validation separately from mesh_validation per written
     format. Success means files were written; require that mesh's is_valid is
     true before handoff. Failed/unknown mesh checks retain files and warn.
 
+    Standard 3MF contains model geometry. To create a MakerWorld print profile,
+    import it into Bambu Studio and save the project, or supply bambu_presets
+    to write the Bambu Studio project in outputs.bambu_3mf.
+
     Args:
         step_file: Path to the STEP file.
-        formats: Comma-separated formats (stl, glb, obj).
+        formats: Comma-separated formats (stl, glb, obj, 3mf).
         cwd: Source project directory (or a subdirectory).
         build_dir: Optional artifact/history root, relative to the project root.
             Overrides agentcad.toml for this call only. Use returned artifact paths.
+        bambu_presets: Directory with full Bambu Studio machine.json, process.json,
+            and filament.json presets. Requires the 3mf format and Bambu Studio.
+        bambu_studio: Optional path to the Bambu Studio CLI executable.
     """
-    return _invoke(_build_args(["export", step_file, "--format", formats], build_dir), cwd=cwd)
+    args = ["export", step_file, "--format", formats]
+    if bambu_presets is not None:
+        args.extend(["--bambu-presets", bambu_presets])
+    if bambu_studio is not None:
+        args.extend(["--bambu-studio", bambu_studio])
+    return _invoke(_build_args(args, build_dir), cwd=cwd)
 
 
 @mcp.tool(annotations=_READ_ONLY)

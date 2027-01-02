@@ -636,7 +636,7 @@ class TestExportFlag:
         assert parsed["command"] == "run"
         assert parsed["status"] == "error"
         assert "Unsupported format(s): ply" in parsed["message"]
-        assert "Supported: stl, glb, obj" in parsed["message"]
+        assert "Supported: stl, glb, obj, 3mf" in parsed["message"]
 
         manifest = json.loads((isolated_dir / "agentcad.json").read_text())
         assert manifest["versions"] == []
@@ -654,7 +654,7 @@ class TestExportFlag:
         assert parsed["command"] == "run"
         assert parsed["status"] == "error"
         assert "No export formats specified" in parsed["message"]
-        assert "Supported: stl, glb, obj" in parsed["message"]
+        assert "Supported: stl, glb, obj, 3mf" in parsed["message"]
 
         manifest = json.loads((isolated_dir / "agentcad.json").read_text())
         assert manifest["versions"] == []
@@ -672,7 +672,7 @@ class TestExportFlag:
         assert parsed["command"] == "run"
         assert parsed["status"] == "error"
         assert "No export formats specified" in parsed["message"]
-        assert "Supported: stl, glb, obj" in parsed["message"]
+        assert "Supported: stl, glb, obj, 3mf" in parsed["message"]
 
         manifest = json.loads((isolated_dir / "agentcad.json").read_text())
         assert manifest["versions"] == []
@@ -730,7 +730,7 @@ class TestExportFlag:
         assert parsed["command"] == "run"
         assert parsed["status"] == "error"
         assert "ply" in parsed["message"]
-        assert "stl, glb, obj" in parsed["message"]
+        assert "stl, glb, obj, 3mf" in parsed["message"]
         from agentcad.manifest import MANIFEST_FILE
         manifest = json.loads((isolated_dir / MANIFEST_FILE).read_text())
         assert manifest["versions"] == []

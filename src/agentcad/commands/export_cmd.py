@@ -12,7 +12,7 @@ from agentcad.commands._daemon_routing import (
 )
 from agentcad.commands._input_recovery import missing_step_payload
 
-VALID_FORMATS = {"stl", "glb", "obj"}
+VALID_FORMATS = {"stl", "glb", "obj", "3mf"}
 
 
 def parse_export_formats(formats: str) -> list[str]:
@@ -33,7 +33,7 @@ def unsupported_export_formats(formats: str) -> list[str]:
 # identically. Dropping blanks makes ``stl,`` trim cleanly, but when EVERY entry
 # is blank (``--format ","``) the result is an empty list, which would otherwise
 # export nothing and still report success.
-NO_FORMATS_MESSAGE = "No export formats specified. Supported: stl, glb, obj"
+NO_FORMATS_MESSAGE = "No export formats specified. Supported: stl, glb, obj, 3mf"
 
 
 def _is_version_dir(directory):
@@ -43,11 +43,17 @@ def _is_version_dir(directory):
 
 @click.command("export")
 @click.argument("step_file")
-@click.option("--format", "formats", required=True, help="Comma-separated mesh formats: stl, glb, obj")
+@click.option("--format", "formats", required=True, help="Comma-separated mesh formats: stl, glb, obj, 3mf")
+@click.option("--bambu-presets", help="Also save a Bambu Studio project. Requires 3mf and a directory with full machine.json, process.json, and filament.json presets.")
+@click.option("--bambu-studio", help="Path to the Bambu Studio CLI executable. Used with --bambu-presets.")
 @click.option("--no-daemon", is_flag=True, default=False, help="Skip daemon routing for this run, even if a daemon is running. Useful for debugging.")
 @project_options
-def export_cmd(step_file, formats, no_daemon):
-    """Export a STEP file to mesh formats (STL, GLB, OBJ)."""
+def export_cmd(step_file, formats, bambu_presets, bambu_studio, no_daemon):
+    """Export a STEP file to mesh formats (STL, GLB, OBJ, 3MF).
+
+    Use --bambu-presets to also generate a Bambu Studio print project.
+    See agentcad docs export for the MakerWorld workflow.
+    """
     # Reject invalid formats before constructing any missing-path retry.
     fmt_list = parse_export_formats(formats)
     if not fmt_list:
@@ -64,10 +70,21 @@ def export_cmd(step_file, formats, no_daemon):
             "command": "export",
             "status": "error",
             "message": (
-                f"Unsupported format(s): {', '.join(invalid)}. Supported: stl, glb, obj. "
+                f"Unsupported format(s): {', '.join(invalid)}. Supported: stl, glb, obj, 3mf. "
                 "The input is already STEP; a successful run returns it in outputs.step. "
                 "Export is only for mesh formats."
             ),
+            "next_actions": ["agentcad export --help"],
+        }))
+        sys.exit(1)
+
+    if (bambu_presets is not None and "3mf" not in fmt_list) or (
+        bambu_studio is not None and bambu_presets is None
+    ):
+        click.echo(json.dumps({
+            "command": "export",
+            "status": "error",
+            "message": "Use --bambu-presets with --format 3mf. --bambu-studio requires --bambu-presets.",
             "next_actions": ["agentcad export --help"],
         }))
         sys.exit(1)
@@ -76,14 +93,17 @@ def export_cmd(step_file, formats, no_daemon):
     if not step_path.is_file():
         click.echo(json.dumps(missing_step_payload("export", step_file, {
             "--format": formats, "--no-daemon": no_daemon,
+            "--bambu-presets": bambu_presets, "--bambu-studio": bambu_studio,
         })))
         sys.exit(1)
 
     # Try routing through daemon. Exits before returning if reachable.
-    maybe_route_through_daemon(
-        ["export", step_file, "--format", formats],
-        no_daemon=no_daemon,
-    )
+    argv = ["export", step_file, "--format", formats]
+    if bambu_presets is not None:
+        argv.extend(["--bambu-presets", bambu_presets])
+    if bambu_studio is not None:
+        argv.extend(["--bambu-studio", bambu_studio])
+    maybe_route_through_daemon(argv, no_daemon=no_daemon)
 
     # Import STEP (silencer + clean errors via shared helper)
     from agentcad.step_io import load_cad_shape
@@ -110,6 +130,30 @@ def export_cmd(step_file, formats, no_daemon):
     # Export each format
     outputs = {}
     mesh_validation = {}
+
+    def fail(fmt, exc):
+        description = "Bambu Studio project" if fmt == "bambu_3mf" else fmt.upper()
+        click.echo(json.dumps({
+            "command": "export", "status": "error", "failed_format": fmt,
+            "message": f"Could not write {description}: {exc}",
+            "outputs": outputs, "mesh_validation": mesh_validation,
+            "is_valid": validation["is_valid"], "validation": validation,
+            "warnings": mesh_warnings(mesh_validation),
+        }))
+        sys.exit(1)
+
+    versioned = _is_version_dir(parent_dir)
+
+    def record(fmt, out_path):
+        outputs[fmt] = str(out_path)
+        if versioned:
+            meta_path = parent_dir / "meta.json"
+            meta = json.loads(meta_path.read_text())
+            meta.setdefault("outputs", {})[fmt] = f"{parent_dir.name}/{out_path.name}"
+            if fmt in mesh_validation:
+                meta.setdefault("mesh_validation", {})[fmt] = mesh_validation[fmt]
+            meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+
     for fmt in fmt_list:
         out_path = parent_dir / f"{stem}.{fmt}"
         if get_project().configured:
@@ -124,27 +168,29 @@ def export_cmd(step_file, formats, no_daemon):
             elif fmt == "obj":
                 from agentcad.export import export_obj
                 export_obj(topo_shape, str(out_path))
+            elif fmt == "3mf":
+                from agentcad.export import export_3mf
+                export_3mf(topo_shape, out_path)
             if not out_path.is_file():
                 raise RuntimeError("Writer did not produce a file.")
         except Exception as exc:
-            click.echo(json.dumps({
-                "command": "export", "status": "error", "failed_format": fmt,
-                "message": f"Could not write {fmt.upper()}: {exc}",
-                "outputs": outputs, "mesh_validation": mesh_validation,
-                "is_valid": validation["is_valid"], "validation": validation,
-                "warnings": mesh_warnings(mesh_validation),
-            }))
-            sys.exit(1)
-        outputs[fmt] = str(out_path)
+            fail(fmt, exc)
         mesh_validation[fmt] = validate_written_mesh(out_path)
+        record(fmt, out_path)
 
-        # Preserve earlier outputs/checks if a later requested writer fails.
-        if _is_version_dir(parent_dir):
-            meta_path = parent_dir / "meta.json"
-            meta = json.loads(meta_path.read_text())
-            meta.setdefault("outputs", {})[fmt] = f"{parent_dir.name}/{stem}.{fmt}"
-            meta.setdefault("mesh_validation", {})[fmt] = mesh_validation[fmt]
-            meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+    if bambu_presets is not None:
+        from agentcad.bambu_export import export_bambu_project
+
+        project_path = parent_dir / f"{stem}.bambu.3mf"
+        if get_project().configured:
+            project_path = get_project().artifact_path(project_path)
+        try:
+            if mesh_validation["3mf"]["is_valid"] is not True:
+                raise ValueError("The source 3MF must pass mesh validation. See mesh_validation.3mf.")
+            export_bambu_project(outputs["3mf"], project_path, bambu_presets, bambu_studio)
+        except (ValueError, RuntimeError, OSError) as exc:
+            fail("bambu_3mf", exc)
+        record("bambu_3mf", project_path)
 
     click.echo(json.dumps({
         "command": "export",

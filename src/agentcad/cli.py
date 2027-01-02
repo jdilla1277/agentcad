@@ -167,7 +167,7 @@ COMMAND REFERENCE: CREATE AND IMPORT
                          after source edits/removal. See docs run-retries.
     --render VIEWS       Named views, `all`, angle azimuth:elevation, or a mix:
                          front,right,45:30
-    --export FORMATS     Comma-separated stl, glb, obj. Explicit GLB appears in
+    --export FORMATS     Comma-separated stl, glb, obj, 3mf. Explicit GLB appears in
                          outputs.glb; viewer_glb normally generates separately.
                          Normal mode: STEP is always produced; read outputs.step.
                          With --stage, prepare diagnostics from change.geometry.
@@ -202,7 +202,7 @@ COMMAND REFERENCE: RENDER, EXPORT, AND REVIEW
     azimuth:elevation, or a mix. Camera options: --zoom N, --size WxH,
     --msaa N, --focus x,y,z, --no-fit, and --name LABEL (single view only).
 
-  agentcad export STEP --format stl,glb,obj
+  agentcad export STEP --format stl,glb,obj,3mf
     Export one or more mesh formats. GLB auto-colors individual solids.
 
   agentcad view FILE [FILE_B] [--overlay] [--measure] [--spec spec.json]

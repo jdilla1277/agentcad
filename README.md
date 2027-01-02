@@ -2,7 +2,7 @@
 
 **CAD tool for AI agents.** Give your coding agent the ability to design 3D models.
 
-Your agent writes build123d Python scripts by default. agentcad handles execution, STEP export, PNG rendering, mesh export (STL/GLB/OBJ), geometric metrics, validation, diffing, and browser preview. CadQuery remains available as an explicit compatibility mode. Each command's final response is structured JSON on stdout.
+Your agent writes build123d Python scripts by default. agentcad handles execution, STEP export, PNG rendering, mesh export (STL/GLB/OBJ/3MF), geometric metrics, validation, diffing, and browser preview. CadQuery remains available as an explicit compatibility mode. Each command's final response is structured JSON on stdout.
 
 > **Reading the output:** the JSON response is written to **stdout**; human-readable progress and diagnostics go to **stderr**. Parse stdout as JSON and treat stderr as plain text — don't merge the streams with `2>&1` before a JSON parser, or the progress lines will break parsing. If you need both, capture them separately.
 
@@ -158,6 +158,28 @@ and edits:
 - **`agentcad viewer [open|status|stop]`** — open the live project or manage its
   lightweight local service; `open` is the default
 - **`agentcad docs [section]`** — runtime-aware built-in documentation and worked examples
+
+## 3D printing and MakerWorld
+
+Use `agentcad run model.py --label printable --export 3mf` or
+`agentcad export model.step --format 3mf` to get a millimeter 3MF model in
+`outputs.3mf`. For a MakerWorld print profile, import that model into Bambu
+Studio, choose the printer, process, and filament, and use **File → Save Project
+As**. Upload the saved Bambu Studio project in MakerWorld's print-profile field.
+
+To generate a Bambu Studio project locally from a STEP file:
+
+```bash
+agentcad export model.step --format 3mf --bambu-presets ./presets
+```
+
+Use full Bambu Studio CLI presets named `machine.json`, `process.json`, and
+`filament.json`. The
+[Bambu Studio CLI guide](https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage)
+has examples of full settings files. AgentCAD finds Bambu Studio on PATH or
+in `/Applications` on macOS. Use `--bambu-studio` to specify another executable.
+The arranged project is returned in `outputs.bambu_3mf`. Open it in Bambu Studio
+to review the layout, slice it, and test the print before uploading.
 
 ## Spatial review comments
 
