@@ -149,7 +149,7 @@ def test_export_empty_format_list_error(runner, isolated_dir):
     assert parsed["command"] == "export"
     assert parsed["status"] == "error"
     assert "No export formats specified" in parsed["message"]
-    assert "Supported: stl, glb, obj" in parsed["message"]
+    assert "Supported: stl, glb, obj, 3mf" in parsed["message"]
 
 
 def test_export_obj_produces_file(runner, isolated_dir):

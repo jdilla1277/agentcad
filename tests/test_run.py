@@ -138,7 +138,7 @@ def test_run_rejects_unsupported_export_format(runner, isolated_dir):
     assert parsed["command"] == "run"
     assert parsed["status"] == "error"
     assert "ply" in parsed["message"]
-    assert "stl, glb, obj" in parsed["message"]
+    assert "stl, glb, obj, 3mf" in parsed["message"]
     # No version consumed and no artifacts written.
     manifest = json.loads((isolated_dir / MANIFEST_FILE).read_text())
     assert manifest["versions"] == []
@@ -842,7 +842,7 @@ def test_run_rejects_unsupported_export_format_without_consuming_version(runner,
     assert parsed["command"] == "run"
     assert parsed["status"] == "error"
     assert "Unsupported format(s): ply" in parsed["message"]
-    assert "Supported: stl, glb, obj" in parsed["message"]
+    assert "Supported: stl, glb, obj, 3mf" in parsed["message"]
 
     manifest = json.loads((isolated_dir / MANIFEST_FILE).read_text())
     assert manifest["versions"] == []
@@ -860,7 +860,7 @@ def test_run_rejects_empty_export_format_list_without_consuming_version(runner, 
     assert parsed["command"] == "run"
     assert parsed["status"] == "error"
     assert "No export formats specified" in parsed["message"]
-    assert "Supported: stl, glb, obj" in parsed["message"]
+    assert "Supported: stl, glb, obj, 3mf" in parsed["message"]
 
     manifest = json.loads((isolated_dir / MANIFEST_FILE).read_text())
     assert manifest["versions"] == []
@@ -878,7 +878,7 @@ def test_run_rejects_empty_string_export_format_list_without_consuming_version(r
     assert parsed["command"] == "run"
     assert parsed["status"] == "error"
     assert "No export formats specified" in parsed["message"]
-    assert "Supported: stl, glb, obj" in parsed["message"]
+    assert "Supported: stl, glb, obj, 3mf" in parsed["message"]
 
     manifest = json.loads((isolated_dir / MANIFEST_FILE).read_text())
     assert manifest["versions"] == []

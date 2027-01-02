@@ -426,6 +426,8 @@ def format_response(payload: dict, layout: ProjectLayout) -> dict:
         "glb",
         "stl",
         "obj",
+        "3mf",
+        "bambu_3mf",
         "html",
         "overlay",
         "side_by_side",

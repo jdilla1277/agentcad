@@ -350,7 +350,9 @@ Before handoff, confirm:
 - every requested mesh has its own `mesh_validation.<format>.is_valid: true`.
 
 Export success only means a file was written. The STEP verdict does not certify
-STL, GLB, or OBJ bytes.
+STL, GLB, OBJ, or 3MF bytes. For a MakerWorld print profile, save the 3MF
+model as a Bambu Studio project with printer settings. See `agentcad docs export`
+for the optional Bambu Studio CLI export.
 
 For user-facing local inspection images, use the attached MCP Apps viewer in
 clients that advertise support. `inspect(image=True, ...)` displays its exact

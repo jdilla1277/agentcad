@@ -42,7 +42,7 @@ def forbid_startup(monkeypatch):
         (["model.py"], "--label names this version"),
         (["model.py", "--label", "v1", "--runtime", "python"], "This project uses build123d"),
         (["model.py", "--label", "v1", "--export", "step"], "outputs.step"),
-        (["model.py", "--label", "v1", "--export", "fbx"], "Supported: stl, glb, obj"),
+        (["model.py", "--label", "v1", "--export", "fbx"], "Supported: stl, glb, obj, 3mf"),
         (["model.py", "--label", "v1", "--export", ","], "No export formats"),
         (["missing.py", "--label", "v1"], "not found"),
         (["missing.step", "--label", "v1"], "not found"),

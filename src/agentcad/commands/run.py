@@ -1646,7 +1646,7 @@ def _run_sketch_only(
         "azimuth:elevation angles, or a mix such as front,45:30."
     ),
 )
-@click.option("--export", default=None, help="Comma-separated mesh formats (stl, glb, obj). In normal mode STEP is always produced; read outputs.step. With --stage, prepare diagnostics separately from change.geometry.")
+@click.option("--export", default=None, help="Comma-separated mesh formats (stl, glb, obj, 3mf). In normal mode STEP is always produced; read outputs.step. With --stage, prepare diagnostics separately from change.geometry.")
 @click.option(
     "--preview/--no-preview",
     default=True,
@@ -1779,7 +1779,7 @@ def run(
                 "status": "error",
                 "message": (
                     f"Unsupported format(s): {', '.join(invalid)}. "
-                    "Supported: stl, glb, obj. STEP is always produced by a successful "
+                    "Supported: stl, glb, obj, 3mf. STEP is always produced by a successful "
                     "run; read outputs.step. --export is only for mesh formats."
                 ),
                 "next_actions": [_run_retry_command(
@@ -2700,6 +2700,11 @@ def _run_impl(
                 obj_path = version_dir / "output.obj"
                 export_obj(topo_shape, str(obj_path))
                 exports_meta["obj"] = f"{dir_name}/output.obj"
+            elif fmt == "3mf":
+                from agentcad.export import export_3mf
+
+                export_3mf(topo_shape, version_dir / "output.3mf")
+                exports_meta["3mf"] = f"{dir_name}/output.3mf"
             mesh_validation[fmt] = validate_written_mesh(version_dir / f"output.{fmt}")
             warnings.extend(mesh_warnings({fmt: mesh_validation[fmt]}))
             lifecycle.meta["outputs"].update(exports_meta)

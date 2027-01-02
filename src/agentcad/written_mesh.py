@@ -2,8 +2,8 @@
 
 This deliberately supports the static, uncompressed triangle subset we write,
 not general-purpose mesh import. Unsupported features are unknown, not valid.
-GLB scene instances keep separate topology; STL/OBJ have no body identity.
-Only exactly equal stored positions are welded, never a distance tolerance.
+GLB scene instances and 3MF build items keep separate topology.
+3MF uses stored indices. Other formats weld only exactly equal stored positions.
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile
 
 MAX_BYTES = 128 * 1024 * 1024
 MAX_TRIANGLES = 1_000_000
@@ -200,7 +202,13 @@ def _glb(data):
     return meshes
 
 
-def _check(meshes):
+def _3mf(data):
+    from agentcad.three_mf import read_model
+
+    return read_model(data, max_bytes=MAX_BYTES, max_vertices=MAX_VERTICES, max_triangles=MAX_TRIANGLES)
+
+
+def _check(meshes, *, weld=True):
     from agentcad.validation import _UnionFind, _find_pinch_vertex
 
     triangles, coordinates = [], {}
@@ -213,7 +221,8 @@ def _check(meshes):
             if len(face) != 3 or any(i < 0 or i >= len(vertices) for i in face):
                 raise ValueError('Triangle vertex index out of bounds.')
             points = [vertices[i] for i in face]
-            keys = [(mesh_id, *point) for point in points]
+            keys = ([(mesh_id, *point) for point in points] if weld
+                    else [(mesh_id, i) for i in face])
             coordinates.update(zip(keys, points))
             a, b, c = points
             ab, ac = [b[i]-a[i] for i in range(3)], [c[i]-a[i] for i in range(3)]
@@ -253,7 +262,7 @@ def _check(meshes):
         'open_edge_count': open_edges, 'non_manifold_edge_count': nonmanifold,
         'inconsistent_winding_edge_count': winding,
         'degenerate_triangle_count': degenerate, 'duplicate_triangle_count': duplicate,
-        'pinch_vertex': list(pinch[0][1:]) if pinch else None,
+        'pinch_vertex': list(coordinates[pinch[0]]) if pinch else None,
     }
 
 
@@ -262,7 +271,9 @@ def _initial(path):
             'sha256': None,
             'triangle_count': None, 'watertight': None, 'manifold': None,
             'first_failure': None, 'undetermined_layer': None, 'layers': {},
-            'welding': 'exact stored coordinates within each GLB node; global for STL/OBJ',
+            'welding': ('none; uses vertex indices within each 3MF build item'
+                        if Path(path).suffix.lower() == '.3mf'
+                        else 'exact stored coordinates within each GLB node; global for STL/OBJ'),
             'scope': 'Closed, consistently wound manifold surface; no self-intersection, '
                      'dimension, material, or printability checks. No mesh repair is performed.'}
 
@@ -276,7 +287,8 @@ def _validate(path, checkpoint):
         if len(data) > MAX_BYTES:
             raise RuntimeError(f'File exceeds {MAX_BYTES} byte validation limit.')
         report['sha256'] = hashlib.sha256(data).hexdigest()
-        reader = {'.stl': _stl, '.obj': _obj, '.glb': _glb}.get(Path(path).suffix.lower())
+        suffix = Path(path).suffix.lower()
+        reader = {'.stl': _stl, '.obj': _obj, '.glb': _glb, '.3mf': _3mf}.get(suffix)
         if reader is None:
             raise RuntimeError('Unsupported written mesh format.')
         meshes = reader(data)
@@ -284,7 +296,7 @@ def _validate(path, checkpoint):
         report['layers']['file_parse'] = {'status': 'pass'}
         checkpoint(report)
         stage = 'mesh_manifold'
-        mesh = _check(meshes)
+        mesh = _check(meshes, weld=suffix != '.3mf')
         report['layers'][stage] = mesh
         report.update({key: mesh[key] for key in ('triangle_count', 'watertight', 'manifold', 'status')})
         report['is_valid'] = mesh['status'] == 'pass'
@@ -307,7 +319,7 @@ def _validate(path, checkpoint):
     except (RuntimeError, OSError) as exc:
         report.update(status='error', is_valid=None, undetermined_layer=stage, message=str(exc))
         report['layers'][stage] = {'status': 'error', 'message': str(exc)}
-    except (ValueError, KeyError, IndexError, struct.error, UnicodeError) as exc:
+    except (ValueError, KeyError, IndexError, struct.error, UnicodeError, BadZipFile, ET.ParseError) as exc:
         report.update(status='fail', is_valid=False, first_failure=stage,
                       message=f'Invalid written mesh: {type(exc).__name__}: {exc}')
         report['layers'][stage] = {'status': 'fail', 'message': report['message']}

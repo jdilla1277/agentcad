@@ -167,7 +167,7 @@ def test_help_documents_feature_flags_missing_from_old_guide(runner):
     ]:
         assert flag in output
     assert "Passing a STEP/STP/BREP path dispatches" in output
-    assert "stl, glb, obj" in output
+    assert "stl, glb, obj, 3mf" in output
 
 
 def test_help_documents_status_values(runner):
